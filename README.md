@@ -83,9 +83,9 @@ Kinetics are calibrated against nine quantitative immunological targets (all met
 against **CMI-PB** — 166 adults given a Tdap boost, with subjects split so evaluation
 uses only held-out people. Platform comparisons are *not* validated against data; they
 reproduce published directions. Every claim is graded A-D in
-[`immune_sim/VALIDATION.md`](immune_sim/VALIDATION.md).
+[`immune_sim/VALIDATION.md`](immunoforge/immune_sim/VALIDATION.md).
 
-Details: [`immune_sim/README.md`](immune_sim/README.md).
+Details: [`immune_sim/README.md`](immunoforge/immune_sim/README.md).
 
 ## circrna_opt
 

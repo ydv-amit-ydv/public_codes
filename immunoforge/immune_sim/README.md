@@ -83,7 +83,7 @@ Two sources, in order of preference.
 
 ### 1. immunoforge (preferred)
 
-The [`immunoforge`](../immunoforge) in this repository
+The [`immunoforge`](..) app this folder belongs to
 fuses **eleven published predictors** — NetMHCpan 4.2, MixMHCpred, MHCflurry 2,
 BigMHC EL/IM, PRIME, NetCTLpan for class I; NetMHCIIpan 4.3, MixMHC2pred,
 CD4episcore, ImmuScope, TLimmuno2 for class II — with population-weighted HLA
@@ -91,9 +91,12 @@ coverage. That consensus is better than anything in this directory, so use it
 when a run exists:
 
 ```bash
-python3 simulate.py --engine ../immunoforge/engine_workspace/runs/<run_id> \
+python3 simulate.py --engine ~/local_engines/immunoforge_workspace/runs/<run_id> \
                     --platform mrna_lnp
 ```
+
+Runs are kept in `immunoforge_workspace` inside your models folder (default `~/local_engines`),
+or wherever `IMMUNOFORGE_WORKSPACE` points.
 
 `engine_adapter.py` reads the engine's `*_pairs.csv` / `*_peptides.csv`, keeps
 its percentile ranks (a better cross-allele scale than nM), and uses

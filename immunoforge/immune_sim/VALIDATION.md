@@ -44,7 +44,7 @@ Honest generalisation to a new pathogen is **~0.77**.
 composition baseline in only 2 of 6 pathogens, and one case (Influenza A,
 n=206) came out at 0.470 — below chance. Class II calls on an unseen pathogen
 should be treated as weak evidence. Use the
-[`immunoforge`](../immunoforge) instead where possible.
+[`immunoforge`](..) instead where possible.
 
 ### Pan-allele core-scan on an unseen pathogen
 
@@ -260,7 +260,7 @@ decisively is class I on an unseen pathogen, +0.107. On class II it buys
 **nothing measurable on the independent assay** — on class II they may
 cost a little, on two alleles. Stated because it is the result, not the hoped
 result: `model.py` remains a reasonable choice, and the
-[`immunoforge`](../immunoforge) consensus is still the
+[`immunoforge`](..) consensus is still the
 preferred path.
 
 ### Measured vaccine fold-rise from 221 clinical trials
