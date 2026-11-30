@@ -127,6 +127,20 @@ cd public_codes/home_designer && bash start.sh      # http://127.0.0.1:8765
 
 Details: [`home_designer/README.md`](home_designer/README.md).
 
+## Protein_Protein_validator
+
+One-file tool (CLI + local web GUI) that finds AlphaFold 3 runs anywhere on disk,
+groups them by sequence, checks whether each prediction is stable across
+models and seeds, and tests whether differences between related sequences
+exceed run-to-run noise.
+
+```bash
+pip install numpy matplotlib flask
+python Protein_Protein_validator/af3_tool.py        # GUI at http://127.0.0.1:5000
+```
+
+Details: [`Protein_Protein_validator/README.md`](Protein_Protein_validator/README.md).
+
 ## OpenPrism (moved)
 
 **OpenPrism** — the open-source scientific graphing and statistics workbench — now has its own repository:
