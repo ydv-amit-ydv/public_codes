@@ -1,4 +1,4 @@
-// Browser smoke test: node test_ui.js http://127.0.0.1:5000/   (needs playwright; test_engine.py runs it when node and playwright are present)
+// Browser smoke test: node test_ui.js http://127.0.0.1:5000/   (needs playwright; test_server.py runs it when node and playwright are present)
 const { chromium } = require('playwright');
 (async () => {
   const url = process.argv[2], errs = [], fail = m => { console.log('UI TEST FAILED: ' + m); process.exitCode = 1; };
