@@ -1056,3 +1056,29 @@ them only after a scale artefact in the benchmark itself was fixed. The
 Everything about **platform comparison** — mRNA vs protein, circRNA vs mRNA,
 adjuvant choice — is a structured prior reproducing literature directions, not
 a validated prediction. Treat it as hypothesis generation.
+
+**Antigen comparison is not validated either, and that one is worse.** Given
+the real sequences of six antigens from one real booster at an identical
+dose, the model's predictions span 1.4x where the measured human responses
+span 6.2x, in essentially random order (rho +0.03, exact p 1.00). Everything
+saturates: these proteins yield 537 to 4,436 predicted epitopes each, far
+past the point where more matters. Use the tool to compare formulations,
+doses and schedules **for one antigen**, and to tell a real target from self
+protein. Do not use it to choose between two foreign antigens.
+
+The **prediction bands** are a floor, not a confidence interval. The band
+labelled "middle 90%" contains 73% of real held-out subjects; widening it by
+a measured 1.25x reaches 86%. The model also does not reproduce the real
+dependence of a boost on pre-existing titre (slope 0.154 against a human
+0.326, identical in training and held-out), and that is structural rather
+than a parameter value: seven changes across four mechanisms were measured
+and every one either moved it the wrong way or broke peak-day timing,
+fold-rise magnitude, or the between-subject spread the bands rest on.
+
+Three attempted improvements were measured and rejected rather than shipped:
+MHC pseudo-sequence encoding (+0.079 ROC-AUC on unseen alleles but −0.042
+PPV@1%, and the top 1% is the shortlist), class II eluted-ligand training
+(median −0.022, better in 2 of 8), and antibody epitope masking (wrong
+direction, monotonically). All three remain in the code, disabled, with the
+measurements recorded. A tool whose failures are documented to the same
+standard as its successes is the point of this file.

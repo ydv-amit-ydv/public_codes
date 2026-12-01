@@ -162,6 +162,13 @@ UPDATE_STEPS = [
 SENSITIVITY_STEPS = [
     ("sensitivity", "Controls, scrambles and point mutations",
      [PY_EXE, "-u", "sensitivity.py", "--reps", "10"]),
+    # These two feed the Evidence tab's two hardest charts. Both are tests
+    # the model FAILS, which is exactly why they belong in the standing
+    # validation rather than in a one-off script nobody re-runs.
+    ("band", "Does the error band cover what it claims?",
+     [PY_EXE, "-u", "calibration.py", "--n", "300"]),
+    ("ranking", "Can it rank six real vaccine antigens?",
+     [PY_EXE, "-u", "antigen_ranking.py", "--n", "120"]),
 ]
 
 VALIDATE_STEPS = [
@@ -178,6 +185,13 @@ VALIDATE_STEPS = [
      [PY_EXE, "-u", "scorecard.py", "--robustness", "100"]),
     ("sensitivity", "Controls, scrambles and point mutations",
      [PY_EXE, "-u", "sensitivity.py", "--reps", "10"]),
+    # These two feed the Evidence tab's two hardest charts. Both are tests
+    # the model FAILS, which is exactly why they belong in the standing
+    # validation rather than in a one-off script nobody re-runs.
+    ("band", "Does the error band cover what it claims?",
+     [PY_EXE, "-u", "calibration.py", "--n", "300"]),
+    ("ranking", "Can it rank six real vaccine antigens?",
+     [PY_EXE, "-u", "antigen_ranking.py", "--n", "120"]),
 ]
 
 PLANS = {
@@ -210,9 +224,12 @@ PLANS = {
               "anything - the defect reported for C-ImmSim.",
         est="1-2 hours (86 arms, each a full protein scan)"),
     "validate": dict(steps=VALIDATE_STEPS, label="Re-run the validation",
-                     about="Everything in VALIDATION.md end to end. Any of "
-                           "it can fail, and a failure is a result.",
-                     est="about 2 hours"),
+                     about="Everything in VALIDATION.md end to end, "
+                           "including the two checks the model fails: whether "
+                           "the error bands cover what they claim, and whether "
+                           "it can rank six real vaccine antigens. Any of it "
+                           "can fail, and a failure is a result.",
+                     est="about 3 hours"),
 }
 
 
