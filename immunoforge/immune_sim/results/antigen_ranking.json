@@ -1,0 +1,124 @@
+{
+  "n_antigens": 6,
+  "dose_ug": 10.0,
+  "n_subjects": 120,
+  "correlations": {
+    "model_median_fold": {
+      "spearman": 0.02857142857142857,
+      "p_exact": 1.0,
+      "permutations": 720
+    },
+    "epitopes_per_100aa": {
+      "spearman": -0.5428571428571428,
+      "p_exact": 0.2972222222222222,
+      "permutations": 720
+    },
+    "n_epitopes": {
+      "spearman": -0.3142857142857143,
+      "p_exact": 0.5638888888888889,
+      "permutations": 720
+    },
+    "seed_robustness": {
+      "rhos": [
+        0.02857142857142857,
+        0.2571428571428571,
+        0.02857142857142857
+      ],
+      "min": 0.02857142857142857,
+      "max": 0.2571428571428571,
+      "median": 0.02857142857142857
+    }
+  },
+  "table": [
+    {
+      "antigen": "FIM2/3",
+      "aa": 389,
+      "chains": 2,
+      "n_epitopes": 537,
+      "epitopes_per_100aa": 138.05,
+      "n_alleles": 12,
+      "model_median_fold": 6.0285,
+      "model_median_fold_seed0": 6.0285,
+      "model_median_fold_seed1": 6.346,
+      "model_median_fold_seed2": 6.1584,
+      "model_responders": 120,
+      "obs_median_fold": 10.5568,
+      "obs_n": 31
+    },
+    {
+      "antigen": "PT",
+      "aa": 1007,
+      "chains": 5,
+      "n_epitopes": 1887,
+      "epitopes_per_100aa": 187.39,
+      "n_alleles": 13,
+      "model_median_fold": 5.2273,
+      "model_median_fold_seed0": 5.2273,
+      "model_median_fold_seed1": 5.6746,
+      "model_median_fold_seed2": 5.3002,
+      "model_responders": 120,
+      "obs_median_fold": 4.6305,
+      "obs_n": 59
+    },
+    {
+      "antigen": "FHA",
+      "aa": 3590,
+      "chains": 1,
+      "n_epitopes": 4436,
+      "epitopes_per_100aa": 123.57,
+      "n_alleles": 13,
+      "model_median_fold": 7.3586,
+      "model_median_fold_seed0": 7.3586,
+      "model_median_fold_seed1": 7.9312,
+      "model_median_fold_seed2": 7.0985,
+      "model_responders": 120,
+      "obs_median_fold": 3.1089,
+      "obs_n": 59
+    },
+    {
+      "antigen": "PRN",
+      "aa": 910,
+      "chains": 1,
+      "n_epitopes": 1268,
+      "epitopes_per_100aa": 139.34,
+      "n_alleles": 13,
+      "model_median_fold": 5.9678,
+      "model_median_fold_seed0": 5.9678,
+      "model_median_fold_seed1": 6.2113,
+      "model_median_fold_seed2": 5.7445,
+      "model_responders": 120,
+      "obs_median_fold": 2.5442,
+      "obs_n": 59
+    },
+    {
+      "antigen": "DT",
+      "aa": 567,
+      "chains": 1,
+      "n_epitopes": 890,
+      "epitopes_per_100aa": 156.97,
+      "n_alleles": 13,
+      "model_median_fold": 6.2816,
+      "model_median_fold_seed0": 6.2816,
+      "model_median_fold_seed1": 6.8,
+      "model_median_fold_seed2": 6.2205,
+      "model_responders": 120,
+      "obs_median_fold": 1.8682,
+      "obs_n": 31
+    },
+    {
+      "antigen": "TT",
+      "aa": 1315,
+      "chains": 1,
+      "n_epitopes": 2567,
+      "epitopes_per_100aa": 195.21,
+      "n_alleles": 13,
+      "model_median_fold": 5.2488,
+      "model_median_fold_seed0": 5.2488,
+      "model_median_fold_seed1": 5.6224,
+      "model_median_fold_seed2": 5.3951,
+      "model_responders": 120,
+      "obs_median_fold": 1.6953,
+      "obs_n": 31
+    }
+  ]
+}

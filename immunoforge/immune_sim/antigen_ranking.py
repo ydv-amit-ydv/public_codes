@@ -107,6 +107,11 @@ def main():
                     help="virtual subjects per antigen")
     ap.add_argument("--dose", type=float, default=10.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--seeds", default="",
+                    help="extra seeds, comma separated. The protein scans are "
+                         "reused, so only the virtual-subject sampling is "
+                         "repeated. A headline null result should not depend "
+                         "on one draw.")
     ap.add_argument("--out", default=str(RESULTS / "antigen_ranking.csv"))
     a = ap.parse_args()
 
@@ -118,6 +123,7 @@ def main():
         raise ValueError(f"only {len(obs)} antigens have held-out data; "
                          "need at least 4 to rank")
 
+    seeds = [a.seed] + [int(t) for t in a.seeds.split(",") if t.strip()]
     models = PR.load_models()
     rows = []
     for ag in [k for k in man if k in obs]:
@@ -134,12 +140,17 @@ def main():
         table.to_csv(tmp, index=False)
         # Identical dose, platform and adjuvant for every antigen: the ONLY
         # thing that differs between these runs is the protein sequence.
-        tab, summary = POP.run(epitope_csv=str(tmp), n=a.n, seed=a.seed,
-                               platform="protein", adjuvant="alum",
-                               dose_ug=a.dose, days=240)
+        per_seed = {}
+        for sd in seeds:
+            tab, _summary = POP.run(epitope_csv=str(tmp), n=a.n, seed=sd,
+                                    platform="protein", adjuvant="alum",
+                                    dose_ug=a.dose, days=240)
+            fv = tab.fold_rise.values.astype(float)
+            fv = fv[np.isfinite(fv) & (fv > 0)]
+            per_seed[sd] = float(np.median(fv)) if len(fv) else np.nan
+            if sd == a.seed:
+                f = fv
         tmp.unlink(missing_ok=True)
-        f = tab.fold_rise.values.astype(float)
-        f = f[np.isfinite(f) & (f > 0)]
         rows.append({
             "antigen": ag,
             "aa": man[ag]["total_aa"], "chains": man[ag]["n_chains"],
@@ -147,6 +158,7 @@ def main():
             "epitopes_per_100aa": round(100 * len(table) / man[ag]["total_aa"], 2),
             "n_alleles": int(table.allele.nunique()),
             "model_median_fold": float(np.median(f)) if len(f) else np.nan,
+            **{f"model_median_fold_seed{sd}": per_seed[sd] for sd in seeds},
             "model_responders": int(len(f)),
             "obs_median_fold": obs[ag]["median"],
             "obs_n": obs[ag]["n"],
@@ -183,6 +195,30 @@ def main():
         print(f"\n  observed vs {label}")
         print(f"    Spearman rho {rho:+.3f}   exact p {p:.4f} "
               f"({npm} permutations)")
+
+    if len(seeds) > 1:
+        print(f"\n  Seed robustness ({len(seeds)} independent subject draws, "
+              f"same scans)")
+        rhos = []
+        for sd in seeds:
+            col = f"model_median_fold_seed{sd}"
+            if col not in out.columns:
+                continue
+            r2, p2, _n2 = exact_p(out.obs_median_fold.tolist(),
+                                  out[col].tolist())
+            rhos.append(r2)
+            print(f"    seed {sd:<4d} rho {r2:+.3f}   exact p {p2:.4f}")
+        if rhos:
+            print(f"    across seeds: rho {min(rhos):+.3f} to {max(rhos):+.3f}"
+                  f"  (median {float(np.median(rhos)):+.3f})")
+            res["seed_robustness"] = {"rhos": rhos,
+                                      "min": float(min(rhos)),
+                                      "max": float(max(rhos)),
+                                      "median": float(np.median(rhos))}
+            if max(rhos) < 0.5:
+                print("    No draw produces a meaningful positive "
+                      "correlation, so the null\n    result is not an "
+                      "artefact of one sample.")
 
     rho = res["model_median_fold"]["spearman"]
     p = res["model_median_fold"]["p_exact"]

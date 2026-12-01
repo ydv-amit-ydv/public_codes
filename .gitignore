@@ -125,5 +125,25 @@ immunoforge/immune_sim/results/*.json
 # made four verdicts say "not tested yet" in a fresh clone
 !immunoforge/immune_sim/results/sensitivity.csv
 !immunoforge/immune_sim/results/sensitivity.json
+# the two checks the model FAILS: band coverage and antigen ranking. These
+# feed two verdicts and two charts each, and a fresh clone that showed them
+# as "not tested yet" would hide exactly the limits a user most needs to see.
+# band_calibration.json also changes shipped behaviour - it carries the
+# measured widening applied to the antibody bands - so it is not optional.
+!immunoforge/immune_sim/results/band_calibration.csv
+!immunoforge/immune_sim/results/band_calibration.json
+!immunoforge/immune_sim/results/antigen_ranking.csv
+!immunoforge/immune_sim/results/antigen_ranking.json
+# the rejected-mechanism scans, cited in VALIDATION.md
+!immunoforge/immune_sim/results/masking_fit.csv
+!immunoforge/immune_sim/results/masking_fit.json
+!immunoforge/immune_sim/results/ceiling_scan.csv
+!immunoforge/immune_sim/results/ceiling_scan.json
 !immunoforge/immune_sim/results/wetlab_validation_*.csv
 !immunoforge/immune_sim/results/scorecard.csv
+
+# Raw IPD-IMGT/HLA protein alignments, re-downloaded on demand by
+# harvest_mhc.py. 21 MB of upstream dumps, and the only thing anything reads
+# is the derived data/mhc_pseudo.csv.gz, which IS tracked at 216 KB. These
+# were committed by accident with a blanket add.
+immunoforge/immune_sim/data/imgt/

@@ -460,6 +460,11 @@ Spearman rho **+0.029**, exact p **1.000** over all 720 permutations (with
 n = 6 the null is enumerated, not approximated). Epitope density does no
 better and points the wrong way: rho −0.543, p 0.297.
 
+A headline null should not rest on one draw of virtual subjects, so it was
+repeated on three independent draws with the protein scans held fixed:
+rho +0.029 (p 1.000), +0.257 (p 0.658), +0.029 (p 1.000). No draw produces a
+meaningful positive correlation, so this is not a sampling artefact.
+
 **The model cannot rank real antigens by immunogenicity.** Observed spans
 1.70x to 10.56x, a factor of 6.2. Predicted spans 5.23x to 7.36x, a factor
 of 1.4. It compresses the entire range into near-constancy.
