@@ -411,8 +411,16 @@ def register(app):
             except Exception as e:                           # noqa: BLE001
                 out.append({"label": label, "error": f"{type(e).__name__}: {e}"})
                 continue
-            keep = ("IgG", "IgM", "TC_active", "TH_active", "B_active",
-                    "B_memory", "TC_memory", "affinity", "antigen")
+            # Everything the Simulation tab can draw, so a comparison can
+            # show the same panels as a single run rather than a subset.
+            keep = ("IgG", "IgM", "IgG1", "IgG2a", "affinity",
+                    "TC_active", "TH_active", "TH1", "TH2", "Th1_fraction",
+                    "B_active", "B_memory", "TC_memory", "TH_memory",
+                    "plasma", "plasma_longlived",
+                    "antigen", "antigen_depot", "template", "danger",
+                    "NK", "DC_mature", "MA_active",
+                    "IL2", "IL4", "IL10", "IL12",
+                    "IFN_gamma", "TGF_beta", "TNF_alpha")
             out.append({
                 "label": label,
                 "antigen": d["antigen"],

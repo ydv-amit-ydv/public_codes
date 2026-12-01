@@ -64,6 +64,12 @@ tr.pass{background:var(--pass)}
 .kpis{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .kpi{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-width:120px}
 .kpi b{display:block;font-size:22px;line-height:1.1}.kpi span{color:var(--muted);font-size:12px}
+.panelgrid{display:grid;gap:8px;grid-template-columns:1fr}
+@media (min-width:760px){.panelgrid{grid-template-columns:1fr 1fr}}
+@media (min-width:1500px){.panelgrid{grid-template-columns:1fr 1fr 1fr}}
+.panelgrid>.panel{border:1px solid var(--line);border-radius:6px;background:var(--bg);display:flex;flex-direction:column}
+.panelgrid .panelplot{height:250px}
+.panelgrid .panelnote{padding:0 10px 8px;line-height:1.35}
 .cov{display:inline-block;width:70px;height:8px;background:var(--bar);border-radius:4px;vertical-align:middle;margin-right:5px;overflow:hidden}
 .cov i{display:block;height:100%;background:var(--acc)}
 .tag{display:inline-block;border-radius:10px;padding:0 8px;font-size:12px;color:#fff}.tag.dual{background:var(--dual)}.tag.ctl{background:var(--ctl)}.tag.htl{background:var(--htl)}
@@ -555,9 +561,13 @@ KLGGALQAK  HLA-A*03:01, HLA-A*11:01"></textarea>
 
    <div class="card">
     <b>Predicted response</b>
-    <div id="sim_plot_ab" style="height:330px;margin-top:6px"></div>
-    <div id="sim_plot_cell" style="height:330px"></div>
-    <div id="sim_plot_ag" style="height:280px"></div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 8px">
+      <label class="sm"><input type="checkbox" id="sim_logy"> log scale</label>
+      <span class="muted sm">Twelve panels, as C-ImmSim reports them. All x axes are <b>days</b>.
+        Antibody, helper and killer T cells, B cells, innate cells and the
+        cytokines that connect them.</span>
+    </div>
+    <div id="sim_panels" class="panelgrid"></div>
    </div>
 
    <div class="card" id="sim_epcard">
@@ -2220,9 +2230,11 @@ function simPlot(el, traces, title, yTitle, extra){
     title:{text:title, font:{size:13, color:fg}, x:0, xanchor:"left"},
     paper_bgcolor:"rgba(0,0,0,0)", plot_bgcolor:"rgba(0,0,0,0)",
     font:{color:muted, size:11}, margin:{l:62,r:16,t:30,b:40},
-    xaxis:{title:"day", gridcolor:grid, zerolinecolor:grid, linecolor:grid},
+    xaxis:{gridcolor:grid, zerolinecolor:grid, linecolor:grid},
     yaxis:{title:yTitle, gridcolor:grid, zerolinecolor:grid, linecolor:grid},
-    legend:{orientation:"h", y:-0.2, font:{size:10}}, hovermode:"x unified",
+    // No x-axis title: every panel's x is days, it is said once above the
+    // grid, and the label was landing on top of the legend.
+    legend:{orientation:"h", y:-0.18, font:{size:10}}, hovermode:"x unified",
   }, extra||{}), {displaylogo:false, responsive:true,
                   modeBarButtonsToRemove:["lasso2d","select2d"]});
 }
@@ -2360,24 +2372,7 @@ function simRender(j){
     + `<span class="sm" style="display:block">${esc(sub)}</span></div>`).join("");
 
   const d = j.day, S = k => j.series[k] || [];
-  simPlot($("sim_plot_ab"), [
-    {x:d, y:S("IgG"), name:"IgG"}, {x:d, y:S("IgM"), name:"IgM"},
-    {x:d, y:S("affinity"), name:"affinity", yaxis:"y2"},
-  ], "Antibody", "arbitrary units",
-     {yaxis2:{overlaying:"y", side:"right", title:"affinity", showgrid:false}});
-  simPlot($("sim_plot_cell"), [
-    {x:d, y:S("TC_active"), name:"CD8 effector"},
-    {x:d, y:S("TH_active"), name:"CD4 effector"},
-    {x:d, y:S("B_active"), name:"B cell"},
-    {x:d, y:S("TC_memory"), name:"CD8 memory", line:{dash:"dot"}},
-    {x:d, y:S("B_memory"), name:"B memory", line:{dash:"dot"}},
-  ], "Cells", "cells");
-  simPlot($("sim_plot_ag"), [
-    {x:d, y:S("antigen"), name:"antigen (free)"},
-    {x:d, y:S("antigen_depot"), name:"antigen on FDC"},
-    {x:d, y:S("template"), name:"template (mRNA/vector)"},
-    {x:d, y:S("danger"), name:"danger signal"},
-  ], "Antigen and danger signal", "arbitrary units");
+  simPanels(j);
 
   const ep = j.epitopes;
   if (ep.rows && ep.rows.length){
@@ -2398,6 +2393,75 @@ function simRender(j){
     $("sim_epcard").style.display = "none";
   }
   simLoadVerdicts();
+}
+
+/* The twelve panels. C-ImmSim's output is a wall of small plots, one per
+   compartment family, and that is the right shape for this: the single
+   question "how big is the antibody response" is a KPI, while "what did the
+   immune system DO" is twelve curves you read together. */
+const SIM_PANELS = [
+  {t:"Antigen", y:"arbitrary units", s:[
+    ["antigen","free antigen"],["antigen_depot","on follicular DC"],
+    ["antigen_endogenous","inside cells"],["template","mRNA / vector"]]},
+  {t:"Antibody", y:"arbitrary units", s:[
+    ["IgG","IgG"],["IgM","IgM"]]},
+  {t:"IgG subclass", y:"arbitrary units", s:[
+    ["IgG1","IgG1 (Th2-driven)"],["IgG2a","IgG2a (Th1-driven)"]],
+   note:"IgG1 + IgG2a is exactly IgG; this is the split, not an extra source."},
+  {t:"Antibody affinity", y:"fold over naive", s:[["affinity","affinity"]]},
+  {t:"CD4 helper T cells", y:"cells", s:[
+    ["TH_active","effector"],["TH_memory","memory"]]},
+  {t:"Th1 / Th2 balance", y:"cells", s:[
+    ["TH1","Th1"],["TH2","Th2"]],
+   note:"Polarisation moves with IL-12 and IL-4, away from where the adjuvant started it."},
+  {t:"CD8 killer T cells", y:"cells", s:[
+    ["TC_active","effector"],["TC_memory","memory"]]},
+  {t:"B cells", y:"cells", s:[
+    ["B_active","activated"],["B_memory","memory"]]},
+  {t:"Plasma cells", y:"cells", s:[
+    ["plasma","short-lived"],["plasma_longlived","long-lived (bone marrow)"]],
+   note:"The long-lived pool is why vaccine IgG does not decay to baseline."},
+  {t:"Innate cells", y:"cells", s:[
+    ["NK","NK"],["DC_mature","mature dendritic"],["MA_active","active macrophage"]]},
+  {t:"Th1 cytokines", y:"arbitrary units", s:[
+    ["IFN_gamma","IFN-gamma"],["IL12","IL-12"],["TNF_alpha","TNF-alpha"]]},
+  {t:"Th2 and regulatory cytokines", y:"arbitrary units", s:[
+    ["IL4","IL-4"],["IL10","IL-10"],["TGF_beta","TGF-beta"],["IL2","IL-2"]]},
+];
+
+function simPanels(j){
+  const host = $("sim_panels");
+  if (!host) return;
+  host.innerHTML = "";
+  const logy = $("sim_logy") && $("sim_logy").checked;
+  const have = (k) => j.series && j.series[k] && j.series[k].some(v => v > 0);
+  SIM_PANELS.forEach((pan, i) => {
+    const series = pan.s.filter(([k]) => have(k));
+    if (!series.length) return;      // nothing to draw: omit rather than show an empty box
+    // One grid cell per panel: the plot and its note live INSIDE the cell.
+    // A note appended as its own child became an empty grid box beside the
+    // chart it was describing.
+    const cell = document.createElement("div");
+    cell.className = "panel";
+    const div = document.createElement("div");
+    div.id = "simpan_" + i;
+    div.className = "panelplot";
+    cell.appendChild(div);
+    if (pan.note){
+      const n = document.createElement("div");
+      n.className = "muted sm panelnote";
+      n.textContent = pan.note;
+      cell.appendChild(n);
+    }
+    host.appendChild(cell);
+    simPlot(div, series.map(([k, name]) => ({x:j.day, y:j.series[k], name})),
+            pan.t, pan.y, logy ? {yaxis:{type:"log", title:pan.y}} : null);
+  });
+  if ($("sim_logy") && !$("sim_logy").dataset.bound){
+    $("sim_logy").dataset.bound = "1";
+    $("sim_logy").addEventListener("change", () => { if (window.SIMLAST) simPanels(window.SIMLAST); });
+  }
+  window.SIMLAST = j;
 }
 
 async function simLoadVerdicts(){

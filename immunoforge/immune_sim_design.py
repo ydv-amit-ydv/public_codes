@@ -283,10 +283,17 @@ def design(payload):
     df = sim.run(n_steps=n_steps, out_hours=max(0.5, min(res_h, 48.0)))
 
     # --- shape the answer -------------------------------------------------
-    keep = [c for c in ("antigen", "antigen_depot", "template", "IgM", "IgG",
-                        "affinity", "TH_active", "TH_memory", "TC_active",
-                        "TC_memory", "B_active", "B_memory", "plasma",
-                        "plasma_longlived", "danger")
+    keep = [c for c in ("antigen", "antigen_depot", "antigen_endogenous",
+                        "template", "danger",
+                        "IgM", "IgG", "IgG1", "IgG2a", "affinity",
+                        "TH_active", "TH_memory", "TH1", "TH2",
+                        "Th1_fraction",
+                        "TC_active", "TC_memory",
+                        "B_active", "B_memory", "plasma",
+                        "plasma_longlived",
+                        "DC_mature", "MA_active", "NK",
+                        "IL2", "IL4", "IL10", "IL12",
+                        "IFN_gamma", "TGF_beta", "TNF_alpha")
             if c in df.columns]
     step = max(1, len(df) // 900)
     d = df.iloc[::step]
