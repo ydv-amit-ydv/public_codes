@@ -2452,7 +2452,8 @@ function renderPopulation(d){
     window.SIMLAST = null;
     window.SIMBAND = _bands;
     window.SIMBANDOPTS = {inBand: _bands.n_subjects_in_band,
-                          total: (d.summary||{}).n_subjects};
+                          total: (d.summary||{}).n_subjects,
+                          calibration: _bands.calibration};
     simPanelsBand(_bands, window.SIMBANDOPTS);
   }
   const s = d.summary;
@@ -2691,9 +2692,26 @@ function simPanelsBand(b, opts){
     cell.appendChild(div);
     const note = document.createElement("div");
     note.className = "muted sm panelnote";
-    note.textContent = (pan.note ? pan.note + " " : "")
-      + "Shaded band: middle 90% of SIMULATED subjects (5th\u201395th "
-      + "percentile). Line: the median subject.";
+    // A panel whose series were calibrated against real subjects says so;
+    // one that could not be says that instead. The same band drawn two
+    // different ways would be the dishonest option.
+    const calSet = new Set(b.calibrated_series || []);
+    const nCal = series.filter(([k]) => calSet.has(k)).length;
+    const cal = b.calibration;
+    let bandNote;
+    if (cal && nCal === series.length){
+      bandNote = "Shaded band: widened by a measured " + cal.k.toFixed(2)
+        + "x so that it contains "
+        + Math.round(cal.coverage_calibrated * 100) + "% of real held-out "
+        + "subjects (the raw simulated spread contained only "
+        + Math.round(cal.coverage_raw * 100) + "%). Line: the median subject.";
+    } else {
+      bandNote = "Shaded band: middle 90% of SIMULATED subjects "
+        + "(5th\u201395th percentile) \u2014 there is no human data for this "
+        + "panel, so its width is untested and likely too narrow. "
+        + "Line: the median subject.";
+    }
+    note.textContent = (pan.note ? pan.note + " " : "") + bandNote;
     cell.appendChild(note);
     host.appendChild(cell);
 
@@ -2719,16 +2737,26 @@ function simPanelsBand(b, opts){
       + `simulate, out of ${opts.total}. They show how much the response moves `
       + `with <b>HLA type and priming capacity</b> &mdash; the two sources this `
       + `model was fitted and held-out tested on. They do <b>not</b> include `
-      + `uncertainty in the rate constants or in the epitope predictions.`
-      + `<br><b>How wide is it really?</b> On antibody fold-rise &mdash; the one `
-      + `quantity with real held-out data &mdash; this band was measured to `
-      + `contain <b>73% of real subjects, not the 90% the percentiles imply</b>. `
-      + `Real people are more spread out than these simulated ones. Widening the `
-      + `band by a factor of 1.25 (fitted on training subjects) brings it to 86% `
-      + `on held-out subjects. So: <b>read the band as a floor on the real `
-      + `spread</b>, and read anything outside it as possible, not excluded. `
-      + `The other panels have no data to be checked against, so their bands `
-      + `are untested.`;
+      + `uncertainty in the rate constants or in the epitope predictions.`;
+    const cal = opts.calibration;
+    if (cal){
+      cap.innerHTML += `<br><b>How wide is the band really?</b> The raw `
+        + `simulated spread was measured against held-out human subjects and `
+        + `contained only <b>${Math.round(cal.coverage_raw*100)}%</b> of them, `
+        + `not the 90% the percentiles imply &mdash; real people vary more than `
+        + `simulated ones. The <b>antibody</b> panels are therefore widened by a `
+        + `factor of ${cal.k.toFixed(2)}, fitted on training subjects only, `
+        + `which brings them to <b>${Math.round(cal.coverage_calibrated*100)}%</b> `
+        + `on held-out subjects. That factor was measured on antibody alone, so `
+        + `it is <b>not</b> applied to the cell and cytokine panels: their bands `
+        + `are the raw simulated spread and are probably too narrow too. Each `
+        + `panel says which it is showing.`;
+    } else {
+      cap.innerHTML += `<br>The band's true coverage has not been measured in `
+        + `this install. Run <b>Re-run the validation</b> (or `
+        + `<code>calibration.py</code>) to find out how much of the real spread `
+        + `it actually contains.`;
+    }
   }
 }
 

@@ -1367,12 +1367,28 @@ _b = _POP._bands(_day, _cols, _traj)
 assert _b["n_subjects_in_band"] == 3, _b["n_subjects_in_band"]
 assert len(_b["day"]) == len(_day), (len(_b["day"]), len(_day))
 assert sorted(_b["series"]) == ["IgG", "NK"], sorted(_b["series"])
-_g = _b["series"]["IgG"]
-assert all(abs(v - 2.0) < 1e-9 for v in _g["median"]), _g["median"][:3]
-assert all(abs(v - 1.1) < 1e-9 for v in _g["p05"]), _g["p05"][:3]
-assert all(abs(v - 2.9) < 1e-9 for v in _g["p95"]), _g["p95"][:3]
+# Raw percentile maths is checked on NK, which is NOT one of the calibrated
+# antibody series, so no widening is applied to it. IgG is checked separately
+# below precisely BECAUSE it is widened.
+_g = _b["series"]["NK"]
+assert all(abs(v - 20.0) < 1e-9 for v in _g["median"]), _g["median"][:3]
+assert all(abs(v - 11.0) < 1e-9 for v in _g["p05"]), _g["p05"][:3]
+assert all(abs(v - 29.0) < 1e-9 for v in _g["p95"]), _g["p95"][:3]
 # columns must not be transposed into one another
-assert all(abs(v - 20.0) < 1e-9 for v in _b["series"]["NK"]["median"])
+assert all(abs(v - 2.0) < 1e-9 for v in _b["series"]["IgG"]["median"])
+# IgG is an antibody series, so it carries the measured widening when a
+# calibration file is present, and the raw percentiles when it is not.
+_cal = _POP._calibration()
+_ig = _b["series"]["IgG"]
+if _cal:
+    _want = 2.0 * (1.1 / 2.0) ** _cal["k"]
+    assert all(abs(v - _want) < 1e-6 for v in _ig["p05"]), (_ig["p05"][:3], _want)
+    assert _b["calibrated_series"] == list(_POP.CALIBRATED_COLS)
+else:
+    assert all(abs(v - 1.1) < 1e-9 for v in _ig["p05"]), _ig["p05"][:3]
+    assert _b["calibrated_series"] == []
+# the median is never moved by widening, calibrated or not
+assert all(abs(v - 2.0) < 1e-9 for v in _ig["median"]), _ig["median"][:3]
 # quantiles must never cross, on any series at any timepoint
 for _c, _sr in _b["series"].items():
     for _i in range(len(_b["day"])):
@@ -1384,7 +1400,34 @@ _bl = _POP._bands(_long, ["IgG"],
                   [_np.column_stack([_np.full_like(_long, v)]) for v in (1.0, 3.0)])
 assert len(_bl["day"]) <= _POP.BAND_MAX_POINTS, len(_bl["day"])
 assert _bl["day"][0] == 0.0 and _bl["day"][-1] >= 990.0, (_bl["day"][0], _bl["day"][-1])
+# The measured widening must keep the median EXACTLY fixed (it is the one
+# number that was not calibrated) and must leave uncalibrated series alone.
+_sr = {"p05": [1.0, 2.0], "p25": [2.0, 4.0], "median": [4.0, 8.0],
+       "p75": [8.0, 16.0], "p95": [16.0, 32.0]}
+_w = _POP._widen(_sr, 2.0)
+assert _w["median"] == _sr["median"], _w["median"]
+# log-space widening about the median: p05 4*(1/4)^2 = 0.25, p95 4*4^2 = 64
+assert abs(_w["p05"][0] - 0.25) < 1e-9, _w["p05"]
+assert abs(_w["p95"][0] - 64.0) < 1e-9, _w["p95"]
+for _i in range(2):
+    _v = [_w[q][_i] for q in ("p05", "p25", "median", "p75", "p95")]
+    assert _v == sorted(_v), _v
+# a zero median means nothing happened in that compartment: leave it untouched
+_z = _POP._widen({"p05": [0.0], "p25": [0.0], "median": [0.0],
+                  "p75": [0.0], "p95": [0.0]}, 2.0)
+assert _z["p95"] == [0.0], _z
+# k=1 must be an exact no-op
+_n = _POP._widen(_sr, 1.0)
+for _q in ("p05", "p25", "p75", "p95"):
+    assert _n[_q] == _sr[_q], (_q, _n[_q], _sr[_q])
+# only the antibody series are calibrated; cells and cytokines are not
+assert set(_POP.CALIBRATED_COLS) == {"IgG", "IgM", "IgG1", "IgG2a"}, \
+    _POP.CALIBRATED_COLS
+assert not (set(_POP.CALIBRATED_COLS) & {"NK", "IL10", "TGF_beta", "B_memory"})
+
 print("prediction bands ok:", len(_b["series"]), "series,",
-      len(_b["day"]), "points; long grid ->", len(_bl["day"]), "points")
+      len(_b["day"]), "points; long grid ->", len(_bl["day"]), "points;",
+      "widening preserves median and is scoped to",
+      len(_POP.CALIBRATED_COLS), "antibody series")
 
 print("all tests passed")

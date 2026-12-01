@@ -170,6 +170,53 @@ BAND_MAX_SUBJECTS = 500      # stacking cost, not a statistical limit
 BAND_MAX_POINTS = 200        # payload size; the ODE grid is unchanged
 
 
+# The band widening in results/band_calibration.json was fitted on ANTIBODY
+# fold-rise against held-out human subjects. It is applied to the antibody
+# series only. Applying it to NK cells or TGF-beta would stretch one
+# quantity's calibration across 28 others with no data behind them, which
+# turns a measured correction into a decorative one.
+CALIBRATED_COLS = ("IgG", "IgM", "IgG1", "IgG2a")
+
+
+def _calibration():
+    """The measured widening factor, or None if it has not been run."""
+    f = HERE / "results" / "band_calibration.json"
+    if not f.exists():
+        return None
+    try:
+        c = json.loads(f.read_text())
+    except Exception:                                         # noqa: BLE001
+        return None
+    k = c.get("k")
+    if not isinstance(k, (int, float)) or not (1.0 <= float(k) <= 4.0):
+        return None
+    return {"k": float(k),
+            "coverage_raw": c.get("raw_coverage_heldout"),
+            "coverage_calibrated": c.get("coverage_heldout"),
+            "nominal": c.get("nominal", 0.90),
+            "fitted_on": "antibody fold-rise, CMI-PB training subjects",
+            "tested_on": "CMI-PB held-out subjects",
+            "applies_to": list(CALIBRATED_COLS)}
+
+
+def _widen(series, k):
+    """Widen a band about its median in log space, keeping the median fixed.
+
+    Log space because these are positive, multiplicatively-distributed
+    quantities: a linear widening would push the lower edge negative.
+    """
+    med = np.asarray(series["median"], dtype=float)
+    safe = np.clip(med, 1e-12, None)
+    out = dict(series)
+    for q in ("p05", "p25", "p75", "p95"):
+        v = np.clip(np.asarray(series[q], dtype=float), 1e-12, None)
+        w = np.exp(np.log(safe) + k * (np.log(v) - np.log(safe)))
+        # A zero median means nothing happened in that compartment; leave it.
+        out[q] = [round(float(a if m > 0 else b), 6)
+                  for a, b, m in zip(w, v, med)]
+    return out
+
+
 def _bands(day, cols, traj):
     """Per-timepoint percentiles across subjects.
 
@@ -190,8 +237,15 @@ def _bands(day, cols, traj):
         qs = np.percentile(m, [5, 25, 50, 75, 95], axis=0)
         out[c] = {k: [round(float(v), 6) for v in qs[i]]
                   for i, k in enumerate(("p05", "p25", "median", "p75", "p95"))}
+    cal = _calibration()
+    if cal:
+        for c in CALIBRATED_COLS:
+            if c in out:
+                out[c] = _widen(out[c], cal["k"])
     return {"day": [round(float(d), 4) for d in np.asarray(day)[keep]],
             "n_subjects_in_band": int(arr.shape[0]),
+            "calibration": cal,
+            "calibrated_series": list(CALIBRATED_COLS) if cal else [],
             "series": out}
 
 

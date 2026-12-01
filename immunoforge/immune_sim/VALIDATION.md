@@ -672,20 +672,31 @@ multiplicatively about the median in log space, reaches 91% on training and
 **86% on held-out** — so the shortfall can be corrected empirically and the
 correction survives out of sample.
 
-**What ships, and why not the widened band.** The panels draw the *raw*
-model percentiles, labelled "middle 90% of **simulated** subjects", with the
-measured 73% stated in the caption beside them and in the Evidence tab. The
-k=1.25 widening is reported but **not applied**, because it was fitted on
-antibody fold-rise alone and the bands are drawn on 29 series including NK
-cells, IL-10 and TGF-beta. Stretching one quantity's calibration across 28
-others with no data behind them would turn a measured correction into a
-decorative one. The honest version is a band that is what it is, next to a
-number saying how much it misses by.
+**What ships: the correction where it was measured, and nowhere else.** The
+k = 1.25 widening was fitted on antibody fold-rise, so it is applied to the
+four **antibody** series (IgG, IgM, IgG1, IgG2a) and to nothing else. Those
+panels say so: "widened by a measured 1.25x so that it contains 86% of real
+held-out subjects (the raw simulated spread contained only 73%)".
 
-So: **read a band as a floor on the real spread.** A result just outside it
-is not excluded; a result far outside it is genuinely unusual. And the bands
-on panels other than antibody have no held-out data to be checked against at
-all, which the caption says too.
+The other 25 series — NK cells, dendritic cells, IL-10, TGF-beta and the
+rest — are drawn as the **raw** simulated spread, and their panels say that
+too: "there is no human data for this panel, so its width is untested and
+likely too narrow". Applying one quantity's calibration to 25 others with no
+data behind them would turn a measured correction into a decorative one, and
+drawing both kinds of band identically would be the dishonest option.
+
+The widening keeps the median exactly fixed — the median was not what was
+calibrated — and works in log space, because these are positive,
+multiplicatively distributed quantities and a linear widening would push the
+lower edge below zero. With no `band_calibration.json` present the bands fall
+back to raw percentiles everywhere and the caption says the coverage has not
+been measured in that install. All of this is covered by unit tests: median
+preserved, k=1 an exact no-op, zero-median compartments untouched, quantiles
+never crossing, and the calibrated set containing no cell or cytokine series.
+
+So: **read an uncalibrated band as a floor on the real spread.** A result
+just outside it is not excluded; a result far outside it is genuinely
+unusual.
 
 ## A second improvement that did not work: MHC pseudo-sequences
 
