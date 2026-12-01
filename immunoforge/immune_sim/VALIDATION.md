@@ -426,6 +426,63 @@ has not been answered here.
 
 ---
 
+## A second improvement that did not work: MHC pseudo-sequences
+
+The largest known weakness of the epitope layer is **zero-shot allele
+transfer**. The model is trained on 9 class I alleles; on an allele it has
+never seen it scores ROC-AUC 0.682 and PPV@1% 0.125, against 0.943 / 0.835
+on a trained allele. That gap is the single biggest limit on using this tool
+for a person whose HLA type is not one of the nine.
+
+The textbook fix, and what NetMHCpan does, is to stop treating the allele as
+a label and describe it by the **residues lining its binding groove**. Two
+alleles with similar grooves should then predict similarly even if neither
+was trained. So the groove was extracted properly:
+
+- `harvest_mhc.py` downloads the IPD-IMGT/HLA protein alignments and pulls
+  the peptide-binding domain for **41,078 alleles** across A, B, C, DRB1,
+  DQB1, DPB1.
+- `PseudoEncoder` reduces each to 40 groove positions × 5 physicochemical
+  scales = 200 dimensions, replacing the allele one-hot.
+- A `HybridEncoder` keeps both the groove description and the allele
+  identity, on the theory that identity sharpens predictions for alleles
+  that *were* trained.
+
+All three were measured on the same eluted-ligand benchmark, same folds.
+
+| encoding | trained AUC | trained PPV@1% | unknown AUC | unknown PPV@1% |
+|---|---|---|---|---|
+| allele hierarchy (**shipped**) | 0.943 | **0.835** | 0.682 | **0.125** |
+| pseudo-sequence | 0.947 | 0.812 | **0.761** | 0.083 |
+| hybrid (both) | 0.947 | 0.800 | 0.665 | 0.086 |
+
+Pseudo-sequences do what the theory says — on an unseen allele ROC-AUC rises
+**+0.079** (0.682 → 0.761), well above the 0.029 noise floor established
+below, and +0.073 on `group_only`. The model genuinely orders the full
+peptide list better for alleles it was never shown.
+
+And it is still not shippable, because **PPV@1% falls everywhere**: −0.042
+on unknown alleles, −0.023 even on trained ones. ROC-AUC is an average over
+the whole ranking; PPV@1% asks how many of the top 1% are real ligands, and
+the top 1% is the only part anyone reads — it is the shortlist you order
+peptides from. The groove encoding improves the body of the ranking while
+blurring its head. For this tool's actual use, that is the wrong trade.
+
+The hybrid tested the obvious rescue — keep identity so trained alleles stay
+sharp — and it was worse than both parents on PPV at every coverage level.
+The hypothesis was wrong, not under-implemented.
+
+**What ships:** the allele-hierarchy encoding, unchanged. `--encoding
+pseudo` and `--encoding hybrid` remain available and the harvested
+pseudo-sequences remain in the repo, because the AUC gain is real and
+matters if you want a ranking over a whole proteome rather than a top-1%
+shortlist. The default is the one that wins on the metric that decides
+which peptides get synthesised.
+
+**Zero-shot allele transfer therefore remains unsolved here.** If your HLA
+type is outside the nine trained class I alleles, treat the output as a
+weak ordering, not a shortlist. Section "Grade D" states this limit.
+
 ## Does the simulation read the antigen at all?
 
 A user reported that C-ImmSim returned the same response for an antigenic
@@ -668,6 +725,15 @@ benchmark's own docstring rather than tuned away.
   literature values; routing and bias are relative scales. Not fitted.
 - **Protection or efficacy.** No challenge or efficacy data anywhere in this
   pipeline. Immunogenicity is not efficacy.
+- **A usable shortlist for an untrained HLA allele.** On the 9 trained class I
+  alleles the top 1% of the ranking is 84% real ligands; on an allele the
+  model has never seen it is 13%. Two encodings were built and measured to
+  close that gap and neither did (see "MHC pseudo-sequences" above). Outside
+  the trained alleles, read the output as a weak ordering only.
+- **Class II at all, beyond direction.** Median ROC-AUC 0.748 on an unseen
+  pathogen, beating a composition-only baseline in 2 of 8. Four training
+  alleles. Adding eluted ligands did not help. Treat class II calls as
+  hypotheses.
 
 ---
 

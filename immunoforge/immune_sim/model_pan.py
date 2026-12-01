@@ -68,7 +68,8 @@ class CoreScan:
     """
 
     def __init__(self, base="gbm", realign=4, seed=SEED, n_alleles=0,
-                 max_iter=400, hidden=(256, 128), allele_enc=None):
+                 max_iter=400, hidden=(256, 128), allele_enc=None,
+                 allele_names=None):
         self.base_kind = base
         self.realign = realign
         self.seed = seed
@@ -77,6 +78,7 @@ class CoreScan:
         # flat one-hot an unseen allele had no column and fell back to index
         # 0, i.e. was scored as another allele entirely.
         self.allele_enc = allele_enc
+        self.allele_names = allele_names
         self.max_iter = max_iter
         self.hidden = hidden
         self.model = None
@@ -85,7 +87,8 @@ class CoreScan:
     # -- allele one-hot block -------------------------------------------
     def _with_allele(self, X, allele_idx):
         if self.allele_enc is not None:
-            names = self.allele_enc.alleles
+            names = self.allele_names if self.allele_names is not None \
+                else self.allele_enc.alleles
             labels = [names[i] if 0 <= i < len(names) else "?"
                       for i in np.asarray(allele_idx, dtype=np.int64)]
             return np.hstack([X, self.allele_enc.transform(labels)])
@@ -203,16 +206,31 @@ class PanEnsemble:
     weak member be given zero rather than a third of the vote.
     """
 
-    def __init__(self, alleles, realign=4, seed=SEED, quick=False):
+    def __init__(self, alleles, realign=4, seed=SEED, quick=False,
+                 encoding="hierarchy"):
         self.alleles = list(alleles)
         self.aidx = {a: i for i, a in enumerate(self.alleles)}
-        self.allele_enc = E.AlleleEncoder(self.alleles)
+        # "pseudo" describes an allele by its groove residues, so an allele
+        # the model never saw still gets a meaningful vector. "hierarchy" is
+        # the previous locus/field/name encoding, kept so the two can be
+        # compared rather than swapped on faith. If the IMGT table has not
+        # been harvested, pseudo falls back and says which it used.
+        self.encoding = encoding
+        self.allele_enc = None
+        if encoding == "pseudo":
+            self.allele_enc = E.load_pseudo(self.alleles)
+        elif encoding == "hybrid":
+            self.allele_enc = E.load_hybrid(self.alleles)
+        if self.allele_enc is None and encoding != "hierarchy":
+            self.encoding = f"hierarchy (no mhc_pseudo table for {encoding})"
+        if self.allele_enc is None:
+            self.allele_enc = E.AlleleEncoder(self.alleles)
         self.members = [
             CoreScan("gbm", realign=realign, seed=seed,
-                     allele_enc=self.allele_enc,
+                     allele_enc=self.allele_enc, allele_names=self.alleles,
                      max_iter=120 if quick else 500),
             CoreScan("mlp", realign=max(2, realign - 1), seed=seed,
-                     allele_enc=self.allele_enc,
+                     allele_enc=self.allele_enc, allele_names=self.alleles,
                      max_iter=40 if quick else 180,
                      hidden=(128,) if quick else (256, 128)),
         ]
@@ -386,6 +404,12 @@ def main():
                     help="small models, for checking the plumbing")
     ap.add_argument("--realign", type=int, default=4)
     ap.add_argument("--classes", default="I,II")
+    # Default stays "hierarchy". Pseudo-sequences improved ROC-AUC on unseen
+    # alleles by +0.079 but cost precision in the top 1% (-0.042), and the
+    # top 1% is what decides which peptides get ordered. See VALIDATION.md.
+    ap.add_argument("--encoding", default="hierarchy",
+                    choices=("pseudo", "hybrid", "hierarchy"),
+                    help="how an allele is described to the model")
     ap.add_argument("--eluted", default="none",
                     help="classes to ALSO train on eluted ligands "
                          "('II', 'I,II', or 'none'). Default none: whether "
@@ -437,7 +461,10 @@ def main():
                       f"{el.allele.nunique()} alleles "
                       f"(weight {EL_WEIGHT}), test peptides excluded")
 
-        ens = PanEnsemble(alleles, realign=args.realign, quick=args.quick)
+        ens = PanEnsemble(alleles, realign=args.realign, quick=args.quick,
+                          encoding=args.encoding)
+        print(f"  allele encoding: {ens.encoding} "
+              f"({ens.allele_enc.dim} features)")
         ens.fit(peps, ys, als, sw=sw)
 
         y = (inv_log50k(te.y.values) < BINDER_NM).astype(int)

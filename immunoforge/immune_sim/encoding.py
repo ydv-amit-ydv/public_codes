@@ -26,6 +26,8 @@ Feature block per (peptide, offset):
                                  ---
                                  268
 """
+from pathlib import Path
+
 import numpy as np
 
 AAS = "ACDEFGHIKLMNPQRSTVWY"
@@ -247,3 +249,218 @@ class AlleleEncoder:
         return {"locus": self.locus(allele) in self._li,
                 "group": self.group(allele) in self._gi,
                 "allele": allele in self._ai}
+
+
+# ---------------------------------------------------------------------------
+# Pseudo-sequence allele encoding
+# ---------------------------------------------------------------------------
+class PseudoEncoder:
+    """Describe an allele by its groove residues, not by its name.
+
+    AlleleEncoder above is a hierarchy of names - locus, first field, exact
+    allele - and a name carries no information about how the molecule grips a
+    peptide. So an allele outside the training set gets a locus-level vector
+    and nothing more, which is why zero-shot transfer failed: top-1%
+    precision 0.84 on a trained allele against 0.12 on an unseen one, at
+    Wilcoxon p = 0.45 against chance.
+
+    This encodes the peptide-binding domain instead, taken from the
+    IPD-IMGT/HLA protein alignments (harvest_mhc.py). Two alleles with
+    similar grooves get similar vectors whether or not either was trained on,
+    which is the property the hierarchy could not have.
+
+    Positions are chosen by how variable they are across the alleles of that
+    locus - the conserved ones carry no signal and cost parameters - and each
+    is encoded by the same physicochemical scales used for peptides, which is
+    5 numbers rather than a 20-wide one-hot.
+    """
+
+    def __init__(self, alleles, table, n_positions=40, min_entropy=0.1):
+        self.alleles = list(dict.fromkeys(alleles))
+        self.n_positions = n_positions
+        self.min_entropy = min_entropy
+        self.table = table
+        self.positions = {}          # locus -> [position index]
+        self._vec = {}               # allele -> np.ndarray
+        self._build()
+        self.dim = self.n_positions * PHYS.shape[1]
+
+    # -- allele naming ------------------------------------------------------
+    @staticmethod
+    def mhc_class(locus):
+        return "II" if str(locus).startswith(("DR", "DQ", "DP")) else "I"
+
+    @staticmethod
+    def key(allele):
+        """'HLA-A*02:01' or 'A*02:01:01:01' -> ('A', '02:01')."""
+        a = str(allele).replace("HLA-", "").strip()
+        if "*" not in a:
+            return None, None
+        locus, rest = a.split("*", 1)
+        fields = rest.split(":")
+        if len(fields) < 2:
+            return locus, None
+        return locus, ":".join(fields[:2])
+
+    @classmethod
+    def index_table(cls, table):
+        """{(locus, 'xx:yy'): domain sequence}, first allele of each group."""
+        out = {}
+        for allele, locus, dom in zip(table.allele, table.locus, table.domain):
+            loc, two = cls.key(allele)
+            if two is None:
+                continue
+            out.setdefault((loc, two), dom)
+        return out
+
+    # -- construction -------------------------------------------------------
+    def _build(self):
+        idx = self.index_table(self.table)
+        self._index = idx
+        # One position set per CLASS, not per locus. A, B and C share the
+        # alpha1/alpha2 numbering and the DRB/DQB/DPB beta1 chains share
+        # theirs, so pooling them gives a single comparable vector: feature k
+        # means the same residue position whichever locus the allele is from.
+        # Per-locus sets gave different widths (A 40, C 33, DRB1 37) and a
+        # feature vector whose meaning changed with the allele.
+        by_locus = {}
+        for (loc, two), dom in idx.items():
+            by_locus.setdefault(self.mhc_class(loc), []).append(dom)
+
+        for loc, doms in by_locus.items():
+            n = min(len(d) for d in doms)
+            ent = []
+            for i in range(n):
+                col = [d[i] for d in doms if d[i] in AA_IDX]
+                if not col:
+                    ent.append((0.0, i))
+                    continue
+                _, counts = np.unique(col, return_counts=True)
+                p = counts / counts.sum()
+                ent.append((float(-(p * np.log(p)).sum()), i))
+            ent.sort(key=lambda t: -t[0])
+            keep = [i for e, i in ent
+                    if e >= self.min_entropy][:self.n_positions]
+            self.positions[loc] = sorted(keep)
+
+        for a in self.alleles:
+            v = self.vector(a)
+            if v is not None:
+                self._vec[a] = v
+
+    def vector(self, allele):
+        """Physicochemical encoding of this allele's groove, or None."""
+        loc, two = self.key(allele)
+        if loc is None:
+            return None
+        cls = self.mhc_class(loc)
+        if cls not in self.positions:
+            return None
+        dom = self._index.get((loc, two))
+        if dom is None:
+            return None
+        pos = self.positions[cls]
+        w = PHYS.shape[1]
+        # Fixed width for every allele of every locus, so a class I and a
+        # class II vector can sit in the same feature matrix.
+        out = np.zeros(self.n_positions * w, dtype=np.float32)
+        for k, i in enumerate(pos):
+            if i < len(dom):
+                j = AA_IDX.get(dom[i])
+                if j is not None:
+                    out[k * w:(k + 1) * w] = PHYS[j]
+        return out
+
+    # -- use ----------------------------------------------------------------
+    def transform(self, alleles):
+        """(n, dim). An allele with no sequence gets zeros, and says so."""
+        out = np.zeros((len(alleles), self.dim), dtype=np.float32)
+        for i, a in enumerate(alleles):
+            v = self._vec.get(a)
+            if v is None:
+                v = self.vector(a)
+                if v is not None:
+                    self._vec[a] = v
+            if v is not None:
+                out[i] = v
+        return out
+
+    def covers(self, allele):
+        return self.vector(allele) is not None
+
+    def coverage(self, allele):
+        """Same keys AlleleEncoder reports, plus whether a groove is known.
+
+        The stratification callers already do - trained allele / same first
+        field / same locus / nothing - stays meaningful here: it still says
+        how close the training set got. What changes is that an allele
+        outside it is no longer featureless, so `has_sequence` is the new
+        question and is reported beside the old ones.
+        """
+        loc, two = self.key(allele)
+        trained = {self.key(a) for a in self.alleles}
+        exact = (loc, two) in trained
+        group = any(l == loc and t and two and t.split(":")[0] == two.split(":")[0]
+                    for l, t in trained)
+        locus = any(l == loc for l, _t in trained)
+        return {"locus": locus, "group": group, "allele": exact,
+                "field": two, "mhc_class": self.mhc_class(loc) if loc else None,
+                "has_sequence": self.covers(allele)}
+
+
+class HybridEncoder:
+    """Groove residues AND the allele's identity.
+
+    Pseudo-sequences alone improved ROC-AUC on alleles outside the training
+    set (+0.079 on wholly unseen ones) but COST precision in the top 1%
+    (-0.042 there, -0.083 at locus-only, -0.023 even on trained alleles).
+    Ordering the whole list better while blurring its head is the wrong
+    trade for shortlisting, which is what the top 1% is for.
+
+    The likely reason is that 200 continuous features let the model
+    interpolate between alleles and lose the sharp, allele-specific peaks a
+    one-hot preserves where there is plenty of data. So this keeps both: the
+    groove description, which transfers, and the identity, which does not
+    transfer but is precise where it applies.
+    """
+
+    def __init__(self, pseudo, hierarchy):
+        self.pseudo = pseudo
+        self.hierarchy = hierarchy
+        self.alleles = hierarchy.alleles
+        self.dim = pseudo.dim + hierarchy.dim
+
+    def transform(self, alleles):
+        return np.hstack([self.pseudo.transform(alleles),
+                          self.hierarchy.transform(alleles)])
+
+    def coverage(self, allele):
+        c = self.hierarchy.coverage(allele)
+        c["has_sequence"] = self.pseudo.covers(allele)
+        return c
+
+
+def load_pseudo(alleles, path=None, n_positions=40):
+    """PseudoEncoder from the harvested table, or None if it is absent."""
+    import pandas as pd
+    p = Path(path) if path else (Path(__file__).resolve().parent
+                                 / "data" / "mhc_pseudo.csv")
+    if not p.exists():
+        gz = p.with_suffix(p.suffix + ".gz")
+        if not gz.exists():
+            return None
+        p = gz
+    try:
+        tab = pd.read_csv(p)
+    except Exception:                                         # noqa: BLE001
+        return None
+    enc = PseudoEncoder(alleles, tab, n_positions=n_positions)
+    return enc if enc.dim else None
+
+
+def load_hybrid(alleles, path=None, n_positions=40):
+    """Groove residues plus allele identity; None if the table is absent."""
+    ps = load_pseudo(alleles, path=path, n_positions=n_positions)
+    if ps is None:
+        return None
+    return HybridEncoder(ps, AlleleEncoder(alleles))
