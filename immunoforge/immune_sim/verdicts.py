@@ -309,8 +309,40 @@ def q_units():
     }
 
 
+def q_band():
+    """Does the error band mean what it says?"""
+    c = _json("band_calibration.json")
+    if not c:
+        return _missing("Does the shaded error band mean what it says?",
+                        "results/band_calibration.json",
+                        "python3 calibration.py --n 300")
+    raw = c["raw_coverage_heldout"]
+    wide = c["coverage_heldout"]
+    k = c["k"]
+    return {
+        "mark": "q",
+        "question": "Does the shaded error band mean what it says?",
+        "answer": f"Not quite. The band labelled 'middle 90%' actually "
+                  f"contains {raw:.0%} of real people, so real responses are "
+                  f"more spread out than simulated ones.",
+        "because": "The band comes from varying HLA type and priming capacity "
+                   "between virtual subjects. Those are real sources of "
+                   "variation, but they are not the only ones, so the "
+                   "simulated spread is narrower than the measured spread. "
+                   f"Checked against held-out human subjects who were never "
+                   f"used to tune anything. Widening the band by {k:.2f}x, a "
+                   f"factor fitted on the training subjects only, brings it to "
+                   f"{wide:.0%} on the held-out ones.",
+        "means": "Treat the band as a floor on the real spread. A result just "
+                 "outside it is not ruled out. A result far outside it is "
+                 "genuinely unusual.",
+        "untested": False,
+    }
+
+
 QUESTIONS = [q_new_pathogen, q_class_ii, q_new_allele, q_human_size,
-             q_human_timing, q_platforms, q_trials, q_protection, q_units]
+             q_human_timing, q_platforms, q_trials, q_protection, q_units,
+             q_band]
 
 
 def all_verdicts():
@@ -355,6 +387,35 @@ if __name__ == "__main__":
 # illustrative and nothing is drawn that was not measured.
 def charts():
     out = []
+
+    # 0. does the error band cover as much as it claims?
+    bc = RESULTS / "band_calibration.csv"
+    cj = _json("band_calibration.json")
+    if bc.exists() and cj:
+        try:
+            import pandas as _pd
+            cov = _pd.read_csv(bc)
+            held = cov[cov.block == "HELD-OUT"]
+            if len(held):
+                out.append({
+                    "id": "band_coverage",
+                    "title": "Does the shaded error band cover what it claims?",
+                    "plain": "The band on every simulation panel is labelled "
+                             "'middle 90% of subjects'. If that were right, "
+                             "every bar here would reach the dashed line. They "
+                             "fall short, which means real people vary more "
+                             "than the simulation does. These subjects were "
+                             "never used to tune the model.",
+                    "kind": "bars",
+                    "x": held.antigen.tolist(),
+                    "y": [round(float(v), 3) for v in held.coverage],
+                    "ref": 0.90,
+                    "ref_label": "claimed 90%",
+                    "ylabel": "fraction of real subjects inside the band",
+                    "n": int(held.n.sum()),
+                })
+        except Exception:                                     # noqa: BLE001
+            pass
 
     # 1. the model's prediction against the spread of real human subjects
     w = _json("wetlab_validation_test.json")

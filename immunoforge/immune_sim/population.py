@@ -154,9 +154,51 @@ def sample_genotypes(freq, n, seed=0):
     return people
 
 
+# Columns the GUI draws. Keeping only these holds the stacked trajectories to
+# a few tens of MB at n=500 instead of a few hundred.
+BAND_COLS = (
+    "antigen", "antigen_depot", "antigen_endogenous", "template",
+    "IgG", "IgM", "IgG1", "IgG2a", "affinity",
+    "TH_active", "TH_memory", "TH1", "TH2",
+    "TC_active", "TC_memory", "B_active", "B_memory",
+    "plasma", "plasma_longlived",
+    "NK", "DC_mature", "MA_active",
+    "IFN_gamma", "IL12", "TNF_alpha", "IL4", "IL10", "TGF_beta", "IL2",
+)
+
+BAND_MAX_SUBJECTS = 500      # stacking cost, not a statistical limit
+BAND_MAX_POINTS = 200        # payload size; the ODE grid is unchanged
+
+
+def _bands(day, cols, traj):
+    """Per-timepoint percentiles across subjects.
+
+    The band is over subjects who HAVE a response to simulate. A subject whose
+    genotype carries no predicted epitope never reaches the solver, so it
+    cannot contribute a trajectory -- it is counted in
+    non_responder_fraction instead. Read the band as "among people who
+    respond", and the non-responder fraction as "how many do not".
+    """
+    arr = np.stack(traj)                       # subjects x time x column
+    keep = slice(None)
+    if len(day) > BAND_MAX_POINTS:
+        step = int(np.ceil(len(day) / BAND_MAX_POINTS))
+        keep = slice(None, None, step)
+    out = {}
+    for j, c in enumerate(cols):
+        m = arr[:, keep, j]
+        qs = np.percentile(m, [5, 25, 50, 75, 95], axis=0)
+        out[c] = {k: [round(float(v), 6) for v in qs[i]]
+                  for i, k in enumerate(("p05", "p25", "median", "p75", "p95"))}
+    return {"day": [round(float(d), 4) for d in np.asarray(day)[keep]],
+            "n_subjects_in_band": int(arr.shape[0]),
+            "series": out}
+
+
 def run(seq=None, epitope_csv=None, n=200, seed=0, platform="mrna_lnp",
         adjuvant="intrinsic", dose_ug=30.0, inject_days=(0, 28), days=240,
-        params=None, progress=None, sigma=0.0, sigma_prime=SIGMA_PRIME):
+        params=None, progress=None, sigma=0.0, sigma_prime=SIGMA_PRIME,
+        bands=False):
     """One simulation per virtual subject. Returns (per-subject table, summary).
 
     The protein is scanned ONCE against every covered allele and each subject
@@ -199,6 +241,7 @@ def run(seq=None, epitope_csv=None, n=200, seed=0, platform="mrna_lnp",
     n_steps = int(max(30, min(float(days) * 3, 3000)))
 
     rows = []
+    traj, band_day, band_cols = [], None, None
     for i, geno in enumerate(people):
         sub = table[table.allele.isin(geno)]
         rec = {"subject": i + 1, "genotype": ";".join(geno),
@@ -233,6 +276,15 @@ def run(seq=None, epitope_csv=None, n=200, seed=0, platform="mrna_lnp",
             post = df[df.day >= boost]
             if len(pre) and len(post):
                 fold = float(post.IgG.max() / max(pre.IgG.iloc[-1], 1e-9))
+        if bands and len(traj) < BAND_MAX_SUBJECTS:
+            if band_day is None:
+                band_day = df.day.to_numpy()
+                band_cols = [c for c in BAND_COLS if c in df.columns]
+            # Identical injection days and n_steps give every subject the same
+            # reporting grid. Assert rather than assume: a mismatched subject
+            # would silently misalign the whole band.
+            if len(df) == len(band_day):
+                traj.append(df[band_cols].to_numpy(dtype=float))
         rec.update(peak_IgG=float(df.IgG.max()),
                    peak_CTL=float(df.TC_active.max()),
                    peak_B_memory=float(df.B_memory.iloc[-1]),
@@ -247,6 +299,13 @@ def run(seq=None, epitope_csv=None, n=200, seed=0, platform="mrna_lnp",
     summary = summarise(tab, coverage, n)
     summary["subject_sigma"] = sigma
     summary["subject_sigma_prime"] = sigma_prime
+    if bands:
+        if traj:
+            summary["bands"] = _bands(band_day, band_cols, traj)
+        else:
+            summary["bands"] = None
+            summary["bands_reason"] = ("no subject had an epitope to simulate, "
+                                       "so there is no response to bound")
     return tab, summary
 
 

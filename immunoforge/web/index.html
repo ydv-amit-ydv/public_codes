@@ -615,6 +615,7 @@ KLGGALQAK  HLA-A*03:01, HLA-A*11:01"></textarea>
         Antibody, helper and killer T cells, B cells, innate cells and the
         cytokines that connect them.</span>
     </div>
+    <div id="sim_bandcaption" class="muted sm" style="margin:0 0 8px"></div>
     <div id="sim_panels" class="panelgrid"></div>
    </div>
 
@@ -2440,7 +2441,20 @@ async function simRunPopulation(){
 function renderPopulation(d){
   $("sim_results").style.display = "";
   $("sim_popcard").style.display = "";
-  ["sim_panelcard","sim_epcard"].forEach(id => { const e=$(id); if(e) e.style.display="none"; });
+  const _ep = $("sim_epcard"); if (_ep) _ep.style.display = "none";
+  // A population run DOES have panels now - one prediction band per panel -
+  // so the panel card is shown when the run carried bands and hidden when it
+  // did not (an old run, or no subject with an epitope to simulate).
+  const _bands = (d.summary || {}).bands;
+  const _pc = $("sim_panelcard");
+  if (_pc) _pc.style.display = _bands ? "" : "none";
+  if (_bands){
+    window.SIMLAST = null;
+    window.SIMBAND = _bands;
+    window.SIMBANDOPTS = {inBand: _bands.n_subjects_in_band,
+                          total: (d.summary||{}).n_subjects};
+    simPanelsBand(_bands, window.SIMBANDOPTS);
+  }
   const s = d.summary;
   const cov = Object.entries(s.hla_coverage || {})
     .map(([k,v]) => `${k} ${Math.round(v*100)}%`).join(", ");
@@ -2587,6 +2601,8 @@ function simRender(j){
     + `<span class="sm" style="display:block">${esc(sub)}</span></div>`).join("");
 
   const d = j.day, S = k => j.series[k] || [];
+  window.SIMBAND = null; window.SIMBANDOPTS = null;
+  const bc = $("sim_bandcaption"); if (bc) bc.innerHTML = "";
   simPanels(j);
 
   const ep = j.epitopes;
@@ -2644,6 +2660,78 @@ const SIM_PANELS = [
     ["IL4","IL-4"],["IL10","IL-10"],["TGF_beta","TGF-beta"],["IL2","IL-2"]]},
 ];
 
+// The population run returns per-timepoint percentiles across subjects, so
+// every panel can carry a prediction interval instead of one line that looks
+// more certain than it is. Plotly's BASIC bundle has no box trace but scatter
+// does support fill:"tonexty", so a band is p05 (invisible) then p95 filled
+// down to it, then the median drawn on top.
+const BAND_PAL = ["#3b6fe0","#1e8a4c","#d9822b","#7a4fbf","#0d8b8b",
+                  "#b03060","#6b7280","#a86a00"];
+
+function hexRgba(hex, a){
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`;
+}
+
+function simPanelsBand(b, opts){
+  const host = $("sim_panels");
+  if (!host) return;
+  host.innerHTML = "";
+  const logy = $("sim_logy") && $("sim_logy").checked;
+  const S = b.series || {};
+  const have = (k) => S[k] && S[k].median.some(v => v > 0);
+  SIM_PANELS.forEach((pan, i) => {
+    const series = pan.s.filter(([k]) => have(k));
+    if (!series.length) return;
+    const cell = document.createElement("div");
+    cell.className = "panel";
+    const div = document.createElement("div");
+    div.id = "simpan_" + i;
+    div.className = "panelplot";
+    cell.appendChild(div);
+    const note = document.createElement("div");
+    note.className = "muted sm panelnote";
+    note.textContent = (pan.note ? pan.note + " " : "")
+      + "Shaded band: middle 90% of SIMULATED subjects (5th\u201395th "
+      + "percentile). Line: the median subject.";
+    cell.appendChild(note);
+    host.appendChild(cell);
+
+    const traces = [];
+    series.forEach(([k, name], si) => {
+      const c = BAND_PAL[si % BAND_PAL.length];
+      traces.push({x:b.day, y:S[k].p05, name:name + " p05",
+                   line:{width:0, color:c}, showlegend:false,
+                   hoverinfo:"skip"});
+      traces.push({x:b.day, y:S[k].p95, name:name + " 5\u201395%",
+                   line:{width:0, color:c}, fill:"tonexty",
+                   fillcolor:hexRgba(c, 0.18), hoverinfo:"skip"});
+      traces.push({x:b.day, y:S[k].median, name:name,
+                   line:{width:2, color:c}});
+    });
+    simPlot(div, traces, pan.t, pan.y,
+            logy ? {yaxis:{type:"log", title:pan.y}} : null);
+  });
+  const cap = $("sim_bandcaption");
+  if (cap && opts){
+    cap.innerHTML =
+      `Bands are over the <b>${opts.inBand}</b> subjects who had an epitope to `
+      + `simulate, out of ${opts.total}. They show how much the response moves `
+      + `with <b>HLA type and priming capacity</b> &mdash; the two sources this `
+      + `model was fitted and held-out tested on. They do <b>not</b> include `
+      + `uncertainty in the rate constants or in the epitope predictions.`
+      + `<br><b>How wide is it really?</b> On antibody fold-rise &mdash; the one `
+      + `quantity with real held-out data &mdash; this band was measured to `
+      + `contain <b>73% of real subjects, not the 90% the percentiles imply</b>. `
+      + `Real people are more spread out than these simulated ones. Widening the `
+      + `band by a factor of 1.25 (fitted on training subjects) brings it to 86% `
+      + `on held-out subjects. So: <b>read the band as a floor on the real `
+      + `spread</b>, and read anything outside it as possible, not excluded. `
+      + `The other panels have no data to be checked against, so their bands `
+      + `are untested.`;
+  }
+}
+
 function simPanels(j){
   const host = $("sim_panels");
   if (!host) return;
@@ -2674,7 +2762,10 @@ function simPanels(j){
   });
   if ($("sim_logy") && !$("sim_logy").dataset.bound){
     $("sim_logy").dataset.bound = "1";
-    $("sim_logy").addEventListener("change", () => { if (window.SIMLAST) simPanels(window.SIMLAST); });
+    $("sim_logy").addEventListener("change", () => {
+      if (window.SIMBAND) simPanelsBand(window.SIMBAND, window.SIMBANDOPTS);
+      else if (window.SIMLAST) simPanels(window.SIMLAST);
+    });
   }
   window.SIMLAST = j;
 }

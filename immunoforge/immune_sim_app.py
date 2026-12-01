@@ -272,7 +272,8 @@ def _population_job(job, a):
         job.update("subjects", done=i, msg=f"{i} of {total} simulated")
 
     kw = dict(n=a["n"], platform=a["platform"], adjuvant=a["adjuvant"],
-              days=a["days"], progress=progress)
+              days=a["days"], progress=progress,
+              bands=bool(a.get("bands", True)))
     if a.get("sigma_prime") is not None:
         kw["sigma_prime"] = float(a["sigma_prime"])
     tab, summary = POP.run(seq=seq, epitope_csv=epitope_csv, **kw)
@@ -546,6 +547,7 @@ def register(app):
             "antigen_source": str(body.get("antigen_source", "demo")),
             "accession": str(body.get("accession", "") or ""),
             "sequence": str(body.get("sequence", "") or ""),
+            "bands": bool(body.get("bands", True)),
         }
         job = MANAGER.submit(lambda j, a=args: _population_job(j, a),
                              kind="sim_population")

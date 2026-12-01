@@ -1349,4 +1349,42 @@ if REAL_PY and REAL_HOME:
     row = r["rows"][0]
     assert 0.2 < row["BigMHC_EL"] < 1 and 0 < row["BigMHC_IM"] < 1, row
     print("real BigMHC ok:", row["BigMHC_EL"], row["BigMHC_IM"])
+# ---- prediction bands --------------------------------------------------------
+# The band maths is pure and fast; a real population run is minutes, so the
+# percentile stacking is tested directly. A misaligned stack would still look
+# like a plausible band on screen, which is exactly why this is a test.
+import numpy as _np                                            # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "immune_sim"))
+import population as _POP                                      # noqa: E402
+
+_day = _np.arange(0.0, 40.0, 1.0)                 # 40 points, under the cap
+_cols = ["IgG", "NK"]
+# three subjects whose IgG is flat at 1, 2 and 3: the median must be exactly 2
+_traj = [_np.column_stack([_np.full_like(_day, v), _np.full_like(_day, 10 * v)])
+         for v in (1.0, 2.0, 3.0)]
+_b = _POP._bands(_day, _cols, _traj)
+assert _b["n_subjects_in_band"] == 3, _b["n_subjects_in_band"]
+assert len(_b["day"]) == len(_day), (len(_b["day"]), len(_day))
+assert sorted(_b["series"]) == ["IgG", "NK"], sorted(_b["series"])
+_g = _b["series"]["IgG"]
+assert all(abs(v - 2.0) < 1e-9 for v in _g["median"]), _g["median"][:3]
+assert all(abs(v - 1.1) < 1e-9 for v in _g["p05"]), _g["p05"][:3]
+assert all(abs(v - 2.9) < 1e-9 for v in _g["p95"]), _g["p95"][:3]
+# columns must not be transposed into one another
+assert all(abs(v - 20.0) < 1e-9 for v in _b["series"]["NK"]["median"])
+# quantiles must never cross, on any series at any timepoint
+for _c, _sr in _b["series"].items():
+    for _i in range(len(_b["day"])):
+        _v = [_sr[q][_i] for q in ("p05", "p25", "median", "p75", "p95")]
+        assert _v == sorted(_v), (_c, _i, _v)
+# a grid longer than the payload cap must be downsampled, not truncated
+_long = _np.arange(0.0, 1000.0, 1.0)
+_bl = _POP._bands(_long, ["IgG"],
+                  [_np.column_stack([_np.full_like(_long, v)]) for v in (1.0, 3.0)])
+assert len(_bl["day"]) <= _POP.BAND_MAX_POINTS, len(_bl["day"])
+assert _bl["day"][0] == 0.0 and _bl["day"][-1] >= 990.0, (_bl["day"][0], _bl["day"][-1])
+print("prediction bands ok:", len(_b["series"]), "series,",
+      len(_b["day"]), "points; long grid ->", len(_bl["day"]), "points")
+
 print("all tests passed")

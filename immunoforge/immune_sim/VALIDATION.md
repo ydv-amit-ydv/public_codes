@@ -14,6 +14,11 @@ before the numbers.
 
 ```bash
 python3 scorecard.py --robustness 100
+python3 fit_population.py            # between-subject spread, held-out tested
+python3 calibration.py --n 300       # does the 5-95% band cover 90%? (it covers 73%)
+python3 sensitivity.py               # positive and negative controls
+python3 validate_eluted.py           # mass-spec eluted ligands
+python3 model_pan.py --classes I --encoding pseudo   # the encoding that did not ship
 ```
 
 ---
@@ -426,6 +431,64 @@ has not been answered here.
 
 ---
 
+## Prediction bands, and a check almost nobody runs
+
+Every simulation panel used to show one line. One line implies a precision
+the model does not have, so the population run now returns per-timepoint
+percentiles across virtual subjects and each panel carries a 5-95% band with
+the median drawn on top. The spread comes from the two sources that were
+actually fitted and held-out tested: **HLA genotype** sampled from population
+frequencies, and **priming capacity** (`sigma_prime`, fitted at 1.00).
+
+A band is a claim, and the claim is testable: a 5-95% interval should contain
+90% of subjects. `calibration.py` tests it against held-out CMI-PB subjects,
+on antibody fold-rise, the one quantity that is a ratio and therefore
+comparable to data despite the arbitrary antibody units.
+
+It fails, and by a margin worth stating plainly:
+
+| block | subjects | inside the band | coverage |
+|---|---|---|---|
+| training | 228 | 170 | 75% |
+| **held-out** | **270** | **198** | **73%** |
+
+| antigen (held-out) | n | coverage | observed median | observed width |
+|---|---|---|---|---|
+| PT | 59 | 81% | 4.63 | 22.5x |
+| PRN | 59 | 64% | 2.54 | 35.9x |
+| FHA | 59 | 71% | 3.11 | 53.7x |
+| FIM2/3 | 31 | 77% | 10.56 | 50.2x |
+| DT | 31 | 71% | 1.87 | 4.4x |
+| TT | 31 | 77% | 1.70 | 3.6x |
+
+**73%, not 90%.** The band is too narrow: real people vary more than these
+virtual ones. Two causes are separable in that table. The band's own width is
+21.5x against an observed 29.2x, so it is under-dispersed. And it is a
+*single* band, while observed medians run from 1.70 (TT) to 10.56 (FIM2/3) —
+no one band centred at 3.65 can cover a sixfold range of antigen
+immunogenicity, which the model does not know because antigen-intrinsic
+potency is not something it predicts.
+
+A widening factor fitted on the **training** subjects only, k = 1.25 applied
+multiplicatively about the median in log space, reaches 91% on training and
+**86% on held-out** — so the shortfall can be corrected empirically and the
+correction survives out of sample.
+
+**What ships, and why not the widened band.** The panels draw the *raw*
+model percentiles, labelled "middle 90% of **simulated** subjects", with the
+measured 73% stated in the caption beside them and in the Evidence tab. The
+k=1.25 widening is reported but **not applied**, because it was fitted on
+antibody fold-rise alone and the bands are drawn on 29 series including NK
+cells, IL-10 and TGF-beta. Stretching one quantity's calibration across 28
+others with no data behind them would turn a measured correction into a
+decorative one. The honest version is a band that is what it is, next to a
+number saying how much it misses by.
+
+So: **read a band as a floor on the real spread.** A result just outside it
+is not excluded; a result far outside it is genuinely unusual. And the bands
+on panels other than antibody have no held-out data to be checked against at
+all, which the caption says too.
+
 ## A second improvement that did not work: MHC pseudo-sequences
 
 The largest known weakness of the epitope layer is **zero-shot allele
@@ -761,6 +824,11 @@ python3 external_validation.py
 python3 calibrate.py --wetlab --iters 1200
 python3 wetlab_validation.py --split test --params models/calibrated_wetlab.json
 python3 scorecard.py --robustness 100
+python3 fit_population.py            # between-subject spread, held-out tested
+python3 calibration.py --n 300       # does the 5-95% band cover 90%? (it covers 73%)
+python3 sensitivity.py               # positive and negative controls
+python3 validate_eluted.py           # mass-spec eluted ligands
+python3 model_pan.py --classes I --encoding pseudo   # the encoding that did not ship
 ```
 
 ## The honest summary
