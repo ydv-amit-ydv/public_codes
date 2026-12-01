@@ -389,18 +389,47 @@ KLGGALQAK  HLA-A*03:01, HLA-A*11:01"></textarea>
 <div class="pane" id="simcompare">
  <div class="fcol">
   <h3>What to compare</h3>
-  <label class="i">Antigen <span class="q" data-h="sc_antigen">?</span>
-    <select id="sc_antigen" style="width:100%"></select></label>
-  <div id="sc_seqbox" style="display:none;margin:6px 0">
-    <textarea id="sc_seq" rows="5" spellcheck="false"
-      placeholder="Paste one protein; every arm uses it."></textarea>
+  <label class="i"><input type="radio" name="sc_mode" value="formulation" checked>
+    <b>Formulations</b> &mdash; one antigen, several vaccines</label>
+  <label class="i"><input type="radio" name="sc_mode" value="antigen">
+    <b>Antigens</b> &mdash; one vaccine, several proteins</label>
+
+  <div id="sc_formbox">
+    <h3>Antigen <span class="q" data-h="sc_antigen">?</span></h3>
+    <select id="sc_antigen" style="width:100%"></select>
+    <div id="sc_seqbox" style="display:none;margin:6px 0">
+      <textarea id="sc_seq" rows="5" spellcheck="false"
+        placeholder="Paste one protein; every arm uses it."></textarea>
+    </div>
+
+    <h3>Arms</h3>
+    <div class="muted sm" style="margin-bottom:6px">Each arm is one
+     formulation. They share the antigen and the schedule below.</div>
+    <div id="sc_arms"></div>
+    <button class="b" id="sc_add" style="margin-top:6px">Add an arm</button>
   </div>
 
-  <h3>Arms</h3>
-  <div class="muted sm" style="margin-bottom:6px">Each arm is one
-   formulation. They share the antigen and the schedule below.</div>
-  <div id="sc_arms"></div>
-  <button class="b" id="sc_add" style="margin-top:6px">Add an arm</button>
+  <div id="sc_antbox" style="display:none">
+    <h3>Antigens to compare</h3>
+    <div class="muted sm" style="margin-bottom:6px">One row per protein: a
+     UniProt accession, or a pasted sequence. They share the vaccine and
+     schedule below, so any difference you see is the antigen.</div>
+    <div id="sc_antigens"></div>
+    <button class="b" id="sc_addant" style="margin-top:6px">Add an antigen</button>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+      <button class="b" data-antpreset="spike_vs_ova">Spike vs ovalbumin</button>
+      <button class="b" data-antpreset="self_vs_foreign">Foreign vs self</button>
+      <button class="b" data-antpreset="three">Three antigens</button>
+    </div>
+
+    <h3>Vaccine, shared by every antigen</h3>
+    <div class="grid2">
+      <span>Platform</span><select id="sc_shared_platform"></select>
+      <span>Adjuvant</span><select id="sc_shared_adjuvant"></select>
+      <span>Dose (&micro;g)</span>
+      <input type="number" id="sc_shared_dose" value="30" min="0.01" step="1">
+    </div>
+  </div>
 
   <h3>Shared schedule</h3>
   <div class="grid2">
@@ -449,6 +478,15 @@ KLGGALQAK  HLA-A*03:01, HLA-A*11:01"></textarea>
    </div>
    <div class="card">
     <b>B cells</b><div id="sc_plot_b" style="height:330px"></div>
+   </div>
+   <div class="card">
+    <b>Th1 helper cells</b><div id="sc_plot_th1" style="height:330px"></div>
+   </div>
+   <div class="card">
+    <b>IFN-gamma</b><div id="sc_plot_ifng" style="height:330px"></div>
+   </div>
+   <div class="card">
+    <b>NK cells</b><div id="sc_plot_nk" style="height:330px"></div>
    </div>
   </div>
  </div>
@@ -743,6 +781,7 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.da
 
 /* ---------- help: a small ? next to every parameter ---------- */
 const HELP = {
+ sc_mode: "<b>Formulations</b> holds the antigen fixed and varies the vaccine, so the difference you see is the platform or adjuvant. <b>Antigens</b> holds the vaccine fixed and varies the protein, so the difference is the antigen. Comparing both at once tells you nothing, which is why they are separate modes.",
  sim_predictor: "Which of immune_sim's own models ranks the epitopes. The <b>pan-allele core-scan</b> model is the better one on a pathogen it has never seen - median ROC-AUC 0.873 against 0.766 for class I - but it scores every peptide length at every binding register, so it takes several times longer on a long protein. Neither is as good as a finished run of this engine's eleven fused predictors, which is the first antigen option above.",
  sc_antigen: "Every arm uses the same antigen, so the comparison is about the formulation. To compare ANTIGENS instead, use the Controls preset, which varies the antigen and holds the formulation fixed.",
  sc_preset: "<b>Controls</b> puts a real antigen beside a human self protein and a sequence with no epitope structure. If those come out the same, the model is not reading the antigen - that is the failure reported for C-ImmSim, and it is worth checking on your own antigen.",
@@ -2769,20 +2808,128 @@ async function scInit() {
     SCARMS = SC_PRESETS[b.dataset.preset]();
     scDraw();
   });
+  // the shared-vaccine selects for antigen mode
+  const sp = $("sc_shared_platform"), sa = $("sc_shared_adjuvant");
+  sp.innerHTML = SIMMETA.platforms.map(x=>`<option value="${x.key}">${esc(x.label)}</option>`).join("");
+  sa.innerHTML = SIMMETA.adjuvants.map(x=>`<option value="${x.key}">${esc(x.label)}</option>`).join("");
+  sp.value = "mrna_lnp"; sa.value = "intrinsic";
+
+  if (!SCANTIGENS.length) SCANTIGENS = SC_ANTPRESETS.spike_vs_ova();
+  scDrawAntigens();
+  $("sc_addant").onclick = () => {
+    SCANTIGENS.push({label:"", kind:"uniprot", value:""});
+    scDrawAntigens();
+  };
+  document.querySelectorAll("[data-antpreset]").forEach(b => b.onclick = () => {
+    SCANTIGENS = SC_ANTPRESETS[b.dataset.antpreset]();
+    scDrawAntigens();
+  });
+  document.querySelectorAll('input[name="sc_mode"]').forEach(r =>
+    r.onchange = () => {
+      const by = scMode() === "antigen";
+      $("sc_formbox").style.display = by ? "none" : "";
+      $("sc_antbox").style.display = by ? "" : "none";
+      $("sc_run").textContent = by ? "Compare antigens" : "Compare";
+    });
+
   document.getElementById("sc_run").onclick = scRun;
 }
 
+/* ---- antigen mode: one vaccine, several proteins ---------------------- */
+let SCANTIGENS = [];
+
+const SC_ANTPRESETS = {
+  spike_vs_ova: () => [
+    {label:"SARS-CoV-2 spike", kind:"uniprot", value:"P0DTC2"},
+    {label:"Ovalbumin",        kind:"uniprot", value:"P01012"},
+  ],
+  self_vs_foreign: () => [
+    {label:"SARS-CoV-2 spike (foreign)", kind:"uniprot", value:"P0DTC2"},
+    {label:"GAPDH (human self)",         kind:"uniprot", value:"P04406"},
+  ],
+  three: () => [
+    {label:"SARS-CoV-2 spike",      kind:"uniprot", value:"P0DTC2"},
+    {label:"Ovalbumin",             kind:"uniprot", value:"P01012"},
+    {label:"Tetanus toxin",         kind:"uniprot", value:"P04958"},
+  ],
+};
+
+function scAntigenRow(a, i) {
+  const d = document.createElement("div");
+  d.className = "arm";
+  d.innerHTML = `<div class="armhead">
+      <input type="text" value="${esc(a.label||"")}" data-k="label"
+             style="flex:1;font-weight:600" placeholder="name for this antigen">
+      <button class="b" data-del="${i}">remove</button></div>
+    <div style="margin-top:4px">
+      <select data-k="kind" style="width:100%">
+        <option value="uniprot">UniProt accession</option>
+        <option value="sequence">pasted sequence</option>
+        <option value="demo">the demo antigen</option>
+      </select>
+      <textarea data-k="value" rows="2" spellcheck="false"
+        style="width:100%;margin-top:4px"
+        placeholder="P0DTC2, or paste a protein sequence">${esc(a.value||"")}</textarea>
+    </div>`;
+  d.querySelector('[data-k=kind]').value = a.kind || "uniprot";
+  d.querySelector("[data-del]").onclick = () => { SCANTIGENS.splice(i,1); scDrawAntigens(); };
+  d.querySelectorAll("[data-k]").forEach(el => el.onchange = () => {
+    SCANTIGENS[i][el.dataset.k] = el.value;
+    if (el.dataset.k === "kind") scDrawAntigens();
+  });
+  const ta = d.querySelector('[data-k=value]');
+  if ((a.kind||"uniprot") === "demo") ta.style.display = "none";
+  ta.rows = (a.kind === "sequence") ? 5 : 2;
+  return d;
+}
+
+function scDrawAntigens() {
+  const host = $("sc_antigens");
+  host.innerHTML = "";
+  SCANTIGENS.forEach((a,i) => host.appendChild(scAntigenRow(a,i)));
+}
+
+function scMode() {
+  const el = document.querySelector('input[name="sc_mode"]:checked');
+  return el ? el.value : "formulation";
+}
+
+function scAntigenArms() {
+  // One arm per protein, every arm on the SAME vaccine, so any difference
+  // in the result is the antigen and nothing else.
+  const plat = $("sc_shared_platform").value;
+  const adj = $("sc_shared_adjuvant").value;
+  const dose = Number($("sc_shared_dose").value);
+  return SCANTIGENS.map((a, i) => {
+    const arm = {label: a.label || `antigen ${i+1}`,
+                 platform: plat, adjuvant: adj, dose_ug: dose};
+    if (a.kind === "demo") {
+      arm.antigen_source = "demo";
+    } else if (a.kind === "sequence") {
+      arm.antigen_source = "sequence";
+      arm.sequence = a.value || "";
+    } else {
+      arm.antigen_source = "uniprot";
+      arm.accession = (a.value || "").trim();
+    }
+    return arm;
+  });
+}
+
 async function scRun() {
+  const byAntigen = scMode() === "antigen";
   const sel = document.getElementById("sc_antigen");
   const shared = {
-    antigen_source: sel.value,
-    sequence: document.getElementById("sc_seq").value,
     inject_days: document.getElementById("sc_inject").value.split(",")
       .map(x=>Number(x.trim())).filter(n=>!Number.isNaN(n)),
     days: Number(document.getElementById("sc_follow").value),
   };
+  if (!byAntigen) {
+    shared.antigen_source = sel.value;
+    shared.sequence = document.getElementById("sc_seq").value;
+  }
   // the Controls preset varies the ANTIGEN, so each arm may override it
-  const arms = SCARMS.map(a => {
+  const arms = (byAntigen ? scAntigenArms() : SCARMS).map(a => {
     const o = Object.assign({}, a);
     if (typeof o.antigen_source === "string" && o.antigen_source.startsWith("uniprot_")) {
       o.accession = o.antigen_source.slice(8);
@@ -2797,7 +2944,8 @@ async function scRun() {
   document.getElementById("sc_results").style.display = "none";
   document.getElementById("sc_busy").style.display = "";
   document.getElementById("sc_busymsg").textContent =
-    `${arms.length} arms. Any that fetch a sequence will take longer.`;
+    `${arms.length} ${byAntigen ? "antigens" : "arms"}. Any that fetch a `
+    + `sequence from UniProt will take longer.`;
   document.getElementById("sc_run").disabled = true;
   try {
     const r = await fetch("api/sim/compare", {method:"POST",
@@ -2855,6 +3003,9 @@ function scRender(arms) {
   mk("sc_plot_igg", "IgG", "IgG");
   mk("sc_plot_ctl", "TC_active", "CD8 effector cells");
   mk("sc_plot_b", "B_active", "B cells");
+  mk("sc_plot_th1", "TH1", "Th1 helper cells");
+  mk("sc_plot_ifng", "IFN_gamma", "IFN-gamma");
+  mk("sc_plot_nk", "NK", "NK cells");
   ["sc_plot_igg","sc_plot_ctl","sc_plot_b"].forEach(id => {
     const d = document.getElementById(id);
     if (d && typeof Plotly !== "undefined") Plotly.relayout(d, {showlegend:true});
