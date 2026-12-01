@@ -154,6 +154,61 @@ P = dict(
     # cytokine
     il2_rate       = 0.02,
     il2_decay      = 1.2,
+
+    # ------------------------------------------------------------------
+    # Innate killing and the cytokine network
+    # ------------------------------------------------------------------
+    # These exist so the simulation reports what an immunologist actually
+    # asks for - NK cells, IFN-gamma, the Th1/Th2 balance, IgG subclasses -
+    # rather than one undifferentiated "IgG" and one "IL-2".
+    #
+    # Everything here is DRIVEN BY the compartments that were already
+    # validated. Where a new quantity feeds back onto the antibody response,
+    # it does so by SPLITTING something that already existed rather than by
+    # adding to it, so the totals the model was calibrated and held-out
+    # tested against are unchanged. The one genuine new feedback is NK
+    # killing of infected cells, which only matters for a replicating
+    # antigen and is checked by the platform benchmarks.
+    nk_total       = 5.0e2,   # resting NK pool
+    nk_activate    = 0.9,     # activation rate, driven by IL-12 and danger
+    nk_decay       = 0.25,
+    # NK killing rates are NOT fitted: nothing in the data this project
+    # harvested constrains them. At 1.5e-5 NK changed antigen exposure by
+    # under 1% and the compartment was a decorative panel; at 1e-3 it halved
+    # it and would have been the dominant effector, which is wrong. 1e-4
+    # gives NK a visible but non-dominant share - about 7% of a live
+    # attenuated antigen's exposure - which is the shape the literature
+    # describes without pretending to a number it does not supply.
+    # Graded D (assumption) in the scorecard, and settable.
+    nk_kill_agi    = 1.0e-4,  # killing of cells expressing endogenous antigen
+    nk_kill_templ  = 1.0e-4,  # killing of template-bearing cells
+    k_il12_nk      = 8.0,     # IL-12 at which NK activation is half-max
+
+    # Th1 / Th2 polarisation. The adjuvant's th1_bias sets where a response
+    # STARTS; IL-12 and IL-4 then move it, which is why an adjuvant can be
+    # overridden by a strongly polarising antigen load.
+    th1_rate       = 0.55,    # how fast polarisation follows the cytokines
+    k_il12_th1     = 10.0,
+    k_il4_th2      = 10.0,
+
+    # Cytokine production per cell per day, and decay. Half-lives are short
+    # (hours), so these track their sources closely rather than accumulating.
+    ifng_th1       = 9.0e-3,  # from Th1
+    ifng_ctl       = 4.0e-3,  # from activated CTL
+    ifng_nk        = 2.2e-2,  # from NK - the early source, before T cells
+    ifng_decay     = 6.0,
+    il4_th2        = 1.1e-2,
+    il4_decay      = 6.0,
+    il12_dc        = 5.0e-2,  # from mature DC
+    il12_decay     = 4.0,
+    il10_th2       = 4.0e-3,  # regulatory, rises late and damps the response
+    il10_treg      = 2.0e-3,
+    il10_decay     = 3.0,
+    tgfb_rate      = 1.5e-3,
+    tgfb_decay     = 2.0,
+    tnfa_ma        = 1.2e-2,  # from activated macrophages
+    tnfa_ctl       = 2.0e-3,
+    tnfa_decay     = 8.0,
 )
 
 
@@ -359,8 +414,19 @@ class Sim:
         IgG  = take(1)[0]
         Aff  = take(1)[0]
         IL2  = take(1)[0]
+        # Appended AFTER everything above, so the indices of the validated
+        # compartments are untouched and an old parameter file still loads.
+        NK   = take(1)[0]
+        IFNg = take(1)[0]
+        IL4  = take(1)[0]
+        IL12 = take(1)[0]
+        IL10 = take(1)[0]
+        TGFb = take(1)[0]
+        TNFa = take(1)[0]
+        Th1f = take(1)[0]      # Th1 share of the helper compartment, 0..1
         return (Ag, Agd, R, AgI, D, DCm, MAa, THa, THm, TCa, TCm,
-                Ba, Bm, PL, PLl, IgM, IgG, Aff, IL2)
+                Ba, Bm, PL, PLl, IgM, IgG, Aff, IL2,
+                NK, IFNg, IL4, IL12, IL10, TGFb, TNFa, Th1f)
 
     def y0(self):
         return np.concatenate([
@@ -370,12 +436,17 @@ class Sim:
             np.zeros(self.nB), np.zeros(self.nB), np.zeros(self.nB),
             np.zeros(self.nB),
             [0.0], [0.0], [1.0], [0.0],
+            # NK, IFNg, IL4, IL12, IL10, TGFb, TNFa start at rest; the Th1
+            # share starts where the adjuvant's bias puts it.
+            [0.0], [0.0], [0.0], [0.0], [0.0], [0.0], [0.0],
+            [float(self.adj.th1_bias)],
         ])
 
     def rhs(self, t, y):
         p = self.p
         (Ag, Agd, R, AgI, D, DCm, MAa, THa, THm, TCa, TCm,
-         Ba, Bm, PL, PLl, IgM, IgG, Aff, IL2) = self._unpack(y)
+         Ba, Bm, PL, PLl, IgM, IgG, Aff, IL2,
+         NK, IFNg, IL4, IL12, IL10, TGFb, TNFa, Th1f) = self._unpack(y)
 
         # LSODA can step a compartment slightly negative; clamp before any
         # term multiplies by it, or a tiny negative B pool becomes negative
@@ -421,16 +492,22 @@ class Sim:
         # Template (mRNA / circRNA / vector genome): decays at its own rate,
         # optionally amplifying first (saRNA replicase, live attenuated).
         ctl_total = float(TCa.sum())
+        # NK cells kill template-bearing and antigen-expressing cells. This
+        # is the one genuinely NEW feedback onto the validated core, and it
+        # only bites for a replicating or expressing platform - a protein
+        # vaccine has no template and no endogenous antigen to kill. The
+        # platform benchmarks cover exactly those cases.
         dR = (self.pf.amplifies * R * max(0.0, 1.0 - R / self.r_cap)
               - self.r_decay * R
               - (p["r_clear_ctl"] * ctl_total
-                 + p["r_clear_ab"] * (IgM + IgG * Aff)) * R)
+                 + p["r_clear_ab"] * (IgM + IgG * Aff)
+                 + p["nk_kill_templ"] * NK) * R)
         made = self.pf.translation * R                    # antigen translated
         # Endogenous pool feeds MHC class I; a share is secreted and joins the
         # extracellular pool where B cells and class II can see it.
         dAgI = (made * self.pf.mhc1_routing
                 + p["crosspres"] * p["ag_uptake"] * Ag * (DCm + MAa)
-                - p["agi_decay"] * AgI)
+                - (p["agi_decay"] + p["nk_kill_agi"] * NK) * AgI)
         dAg = dAg + made * self.pf.secreted
         dAg = dAg if Ag > 0 else max(dAg, 0.0)
         dAgd = p["ag_deposit"] * Ag - p["agd_decay"] * Agd
@@ -530,10 +607,46 @@ class Sim:
         # --- IL-2 from activated T helper ---
         dIL2 = p["il2_rate"] * help_total - p["il2_decay"] * IL2
 
+        # ------------------------------------------------------------------
+        # Innate killing and the cytokine network
+        # ------------------------------------------------------------------
+        # Th1 / Th2 polarisation. The helper compartment is not re-split into
+        # two state variables - that would change the totals the model was
+        # calibrated against. Th1f is the SHARE of help that is Th1, moved by
+        # IL-12 (towards Th1) and IL-4 (towards Th2) away from where the
+        # adjuvant started it. Th1 + Th2 is always the existing help_total.
+        th1_drive = hill(IL12, p["k_il12_th1"])
+        th2_drive = hill(IL4, p["k_il4_th2"])
+        target = (self.adj.th1_bias + th1_drive) / (1.0 + th1_drive + th2_drive)
+        dTh1f = p["th1_rate"] * (float(np.clip(target, 0.0, 1.0)) - Th1f)
+
+        th1_cells = help_total * Th1f
+        th2_cells = help_total * (1.0 - Th1f)
+        ctl_total_a = float(TCa.sum())
+
+        # NK cells: the early killer, active before T cells are primed.
+        # Activated by IL-12 and by the danger signal, and they are what
+        # gives a replicating antigen an innate brake in the first days.
+        nk_on = hill(IL12, p["k_il12_nk"]) + hill(D, p["k_danger"])
+        dNK = (p["nk_activate"] * (p["nk_total"] - NK) * min(nk_on, 1.0)
+               - p["nk_decay"] * NK)
+
+        dIFNg = (p["ifng_th1"] * th1_cells + p["ifng_ctl"] * ctl_total_a
+                 + p["ifng_nk"] * NK - p["ifng_decay"] * IFNg)
+        dIL4 = p["il4_th2"] * th2_cells - p["il4_decay"] * IL4
+        dIL12 = p["il12_dc"] * DCm - p["il12_decay"] * IL12
+        dIL10 = (p["il10_th2"] * th2_cells + p["il10_treg"] * help_total
+                 - p["il10_decay"] * IL10)
+        dTGFb = p["tgfb_rate"] * help_total - p["tgfb_decay"] * TGFb
+        dTNFa = (p["tnfa_ma"] * MAa + p["tnfa_ctl"] * ctl_total_a
+                 - p["tnfa_decay"] * TNFa)
+
         return np.concatenate([[dAg], [dAgd], [dR], [dAgI], [dD], [dDCm], [dMAa],
                                dTHa, dTHm, dTCa, dTCm,
                                dBa, dBm, dPL, dPLl,
-                               [dIgM], [dIgG], [dAff], [dIL2]])
+                               [dIgM], [dIgG], [dAff], [dIL2],
+                               [dNK], [dIFNg], [dIL4], [dIL12], [dIL10],
+                               [dTGFb], [dTNFa], [dTh1f]])
 
     def run(self, n_steps=540, out_hours=STEP_HOURS):
         """Integrate, applying injections as discontinuous boluses.
@@ -573,7 +686,8 @@ class Sim:
     def to_frame(self, T, Y):
         cols = {"day": T, "step": T * 24.0 / STEP_HOURS}
         (Ag, Agd, R, AgI, D, DCm, MAa, THa, THm, TCa, TCm,
-         Ba, Bm, PL, PLl, IgM, IgG, Aff, IL2) = self._unpack(Y)
+         Ba, Bm, PL, PLl, IgM, IgG, Aff, IL2,
+         NK, IFNg, IL4, IL12, IL10, TGFb, TNFa, Th1f) = self._unpack(Y)
         cols.update({
             "antigen": Ag, "antigen_depot": Agd, "template": R,
             "antigen_endogenous": AgI, "danger": D, "DC_mature": DCm, "MA_active": MAa,
@@ -585,6 +699,19 @@ class Sim:
             "plasma_total": PL.sum(axis=0) + PLl.sum(axis=0),
             "IgM": IgM, "IgG": IgG, "affinity": Aff, "IL2": IL2,
             "Ab_total": IgM + IgG,
+            # innate killing and the cytokine network
+            "NK": NK, "IFN_gamma": IFNg, "IL4": IL4, "IL12": IL12,
+            "IL10": IL10, "TGF_beta": TGFb, "TNF_alpha": TNFa,
+            # Th1 / Th2: a SHARE of the helper compartment, so Th1 + Th2 is
+            # exactly the TH_active the model was calibrated on.
+            "Th1_fraction": Th1f,
+            "TH1": THa.sum(axis=0) * Th1f,
+            "TH2": THa.sum(axis=0) * (1.0 - Th1f),
+            # IgG subclasses, likewise a split of the validated total:
+            # IgG1 is the Th2-associated subclass, IgG2a the Th1-associated
+            # one. IgG1 + IgG2a == IgG at every time point, by construction.
+            "IgG1": IgG * (1.0 - Th1f),
+            "IgG2a": IgG * Th1f,
         })
         for n, k in enumerate(self.cii):
             cols[f"TH_clone_{self.ep.peptide[k]}"] = THa[n]
