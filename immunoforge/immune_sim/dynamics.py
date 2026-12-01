@@ -111,6 +111,20 @@ P = dict(
     # These must sit near the cell/molecule numbers the model actually
     # reaches, or a term silently pins to zero and the cascade starves.
     k_ag_apc       = 500.0,   # antigen for APC uptake/maturation
+    # Antibody already present when antigen arrives does two things. It
+    # CLEARS antigen (ag_clear_ab, below), and it MASKS what is left: bound
+    # antibody blocks BCR access to its epitope and FcgammaRIIB ligation
+    # raises the B cell's activation threshold. The two are not the same
+    # mechanism and the second was missing. It is B-cell specific on purpose:
+    # immune complexes are taken up BETTER by DCs and macrophages via
+    # FcgammaR, so T-cell help must not be masked, and FDC-displayed antigen
+    # in the germinal centre is antibody-complexed by construction.
+    # inf = no masking, which leaves every previously calibrated run
+    # bit-identical. Fitted in fit_masking.py.
+    k_ab_mask      = float("inf"),
+    # Antigen needed to activate a MEMORY B cell, as a fraction of what a
+    # naive one needs. 1.0 = the old single-threshold behaviour.
+    mem_ag_ratio   = 1.0,
     k_ag_gc        = 40.0,    # antigen for germinal-centre B proliferation;
                               # low, because follicular DCs hold antigen
                               # long after free antigen has cleared
@@ -516,6 +530,9 @@ class Sim:
         # --- APC: maturation needs antigen AND danger signal ---
         free_dc = max(p["dc_total"] - DCm, 0.0)
         ag_ii = Ag * self.pf.mhc2_routing
+        # Fraction of remaining antigen whose epitopes a BCR can still reach.
+        km = p.get("k_ab_mask", float("inf"))
+        bcr_access = 1.0 if not np.isfinite(km) else 1.0 / (1.0 + ab_eff / km)
         dDCm = (p["dc_mature"] * free_dc * hill(ag_ii, p["k_ag_apc"]) * (0.15 + hill(D, p["k_danger"]))
                 - p["dc_decay"] * DCm)
         free_ma = max(p["ma_total"] - MAa, 0.0)
@@ -569,9 +586,22 @@ class Sim:
             w = wII[k] if self.nII else 1.0
             th_k = THa[k] if self.nII else help_total
             help_g = hill(th_k, p["k_b_prolif"])
-            act = (p["b_activate"] * w * self.ab_gain * hill(ag_ii, p["k_ag_apc"])
-                   * (p["b_naive"] + p["b_mem_recall"] * Bm[k])
-                   * hill(th_k, p["k_b_act"]))
+            # Naive and memory B cells are split because they do NOT need
+            # the same amount of antigen. A memory B cell carries a
+            # higher-affinity, class-switched BCR and a lower activation
+            # threshold, which is why a boost works at a dose that would
+            # barely prime. With one shared threshold the memory pool could
+            # not respond once antibody-mediated clearance had stripped the
+            # boost dose, and a subject with 23x the memory mounted an
+            # IDENTICAL response (activated-B peak slope +0.004 against prime
+            # dose). mem_ag_ratio = 1.0 reproduces the single-threshold
+            # model exactly.
+            k_ag_mem = p["k_ag_apc"] * p.get("mem_ag_ratio", 1.0)
+            act = (p["b_activate"] * w * self.ab_gain
+                   * hill(th_k, p["k_b_act"])
+                   * (p["b_naive"] * hill(ag_ii * bcr_access, p["k_ag_apc"])
+                      + p["b_mem_recall"] * Bm[k]
+                        * hill(ag_ii * bcr_access, k_ag_mem)))
             prolif = (p["b_prolif"] * Ba[k]
                       * float(np.sqrt(max(help_g, 0.0) * gc_env))
                       * crowd_b)

@@ -340,9 +340,45 @@ def q_band():
     }
 
 
+def q_rank_antigens():
+    """Can it tell a strong antigen from a weak one?"""
+    r = _json("antigen_ranking.json")
+    if not r:
+        return _missing("Can it tell a strongly immunogenic antigen from a "
+                        "weak one?",
+                        "results/antigen_ranking.json",
+                        "python3 antigen_ranking.py --n 120")
+    c = r["correlations"]["model_median_fold"]
+    rho, p = c["spearman"], c["p_exact"]
+    t = r["table"]
+    obs = [x["obs_median_fold"] for x in t]
+    mod = [x["model_median_fold"] for x in t]
+    o_spread = max(obs) / min(obs)
+    m_spread = max(mod) / min(mod)
+    return {
+        "mark": "n",
+        "question": "Can it tell a strongly immunogenic antigen from a weak "
+                    "one?",
+        "answer": f"No. Across {r['n_antigens']} real vaccine antigens whose "
+                  f"human responses differ {o_spread:.1f}-fold, the model's "
+                  f"predictions differ only {m_spread:.1f}-fold, and they are "
+                  f"in essentially random order.",
+        "because": f"Each antigen's real sequence was run at an identical "
+                   f"dose, so the protein was the only difference. Spearman "
+                   f"rho {rho:+.2f}, exact p {p:.2f} over every possible "
+                   f"ordering. The cause is saturation: all of these proteins "
+                   f"yield hundreds to thousands of predicted epitopes, far "
+                   f"past the point where more makes any difference.",
+        "means": "Use it to compare formulations, doses and schedules for ONE "
+                 "antigen, and to tell a real target from self protein. Do "
+                 "not use it to pick between two foreign antigens.",
+        "untested": False,
+    }
+
+
 QUESTIONS = [q_new_pathogen, q_class_ii, q_new_allele, q_human_size,
              q_human_timing, q_platforms, q_trials, q_protection, q_units,
-             q_band]
+             q_band, q_rank_antigens]
 
 
 def all_verdicts():
@@ -387,6 +423,31 @@ if __name__ == "__main__":
 # illustrative and nothing is drawn that was not measured.
 def charts():
     out = []
+
+    # 0a. can it rank real antigens? (it cannot, and that matters most)
+    r = _json("antigen_ranking.json")
+    if r and r.get("table"):
+        t = sorted(r["table"], key=lambda x: -x["obs_median_fold"])
+        out.append({
+            "id": "antigen_rank",
+            "title": "Can it tell a strong antigen from a weak one?",
+            "plain": "Six antigens from the same real booster shot. The dark "
+                     "bars are how much antibody actually rose in people; the "
+                     "light bars are what the model predicts, given each "
+                     "antigen's real sequence at the same dose. Real "
+                     "responses differ sixfold. The model's barely differ at "
+                     "all, and not in the right order. This is the clearest "
+                     "limit of the whole tool.",
+            "kind": "grouped_bars",
+            "x": [x["antigen"] for x in t],
+            "series": [
+                {"name": "measured in people",
+                 "y": [round(x["obs_median_fold"], 2) for x in t]},
+                {"name": "predicted",
+                 "y": [round(x["model_median_fold"], 2) for x in t]},
+            ],
+            "ylabel": "antibody fold-rise after the boost",
+        })
 
     # 0. does the error band cover as much as it claims?
     bc = RESULTS / "band_calibration.csv"

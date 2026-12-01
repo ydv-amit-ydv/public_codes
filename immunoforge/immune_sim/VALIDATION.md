@@ -431,6 +431,204 @@ has not been answered here.
 
 ---
 
+## The hardest test: can it rank real antigens? No.
+
+C-ImmSim's known weakness is that its response barely depends on which
+antigen you give it. This project fixed the *direction* of that defect —
+a self protein now gives zero response where a foreign one gives thousands
+(see "Does the simulation read the antigen at all?"). But "not insensitive"
+is a much weaker claim than "quantitatively right", and the strong version
+is testable against real human data.
+
+Six antigens sit in the same acellular-pertussis / Td booster the CMI-PB
+subjects received, and the real anti-antigen fold-rises differ **sixfold**
+between them. Each antigen's **real UniProt sequence** was fetched, scanned,
+and run at an **identical 10 ug dose** with the same platform and adjuvant,
+so the only thing distinguishing the six runs is the protein itself. All
+sequences are cached in `data/vaccine_antigens/` so this runs offline.
+
+| antigen | residues | observed fold-rise | **predicted** | epitopes/100aa |
+|---|---|---|---|---|
+| FIM2/3 | 389 | **10.56x** | 6.03x | 138 |
+| PT | 1,007 | 4.63x | 5.23x | 187 |
+| FHA | 3,590 | 3.11x | 7.36x | 124 |
+| PRN | 910 | 2.54x | 5.97x | 139 |
+| DT | 567 | 1.87x | 6.28x | 157 |
+| TT | 1,315 | 1.70x | 5.25x | 195 |
+
+Spearman rho **+0.029**, exact p **1.000** over all 720 permutations (with
+n = 6 the null is enumerated, not approximated). Epitope density does no
+better and points the wrong way: rho −0.543, p 0.297.
+
+**The model cannot rank real antigens by immunogenicity.** Observed spans
+1.70x to 10.56x, a factor of 6.2. Predicted spans 5.23x to 7.36x, a factor
+of 1.4. It compresses the entire range into near-constancy.
+
+The cause is saturation. Every one of these proteins yields hundreds to
+thousands of predicted binders — 537 for the smallest, 4,436 for FHA — and
+the help and activation terms are deep in their saturating regimes long
+before that. The earlier controls already showed this from the other side:
+a weak epitope set versus a strong one moves the response 6.2x, but two
+*rich* foreign antigens moved it only 1.13x. This test puts a number on that
+limitation using real sequences and real human responses, which the earlier
+one could not.
+
+So, against C-ImmSim: **better on self/non-self discrimination, no better
+on ranking two real foreign antigens.** The honest comparison is a split
+decision, not a win.
+
+### What explains the real ordering, then?
+
+Not epitope content. DT and TT sit at the bottom, and those are exactly the
+antigens recipients already carry high childhood titres against, which
+suggested a ceiling effect. Testing it properly separated two things that
+are easy to confuse:
+
+- **Between antigens**, median baseline does not explain the ordering
+  (rho +0.600, p 0.242, and the titre units are not comparable across
+  antigens anyway, so this comparison is weak by construction).
+- **Within each antigen, across subjects**, log baseline predicts log
+  fold-rise with rho −0.70, consistently, in all six (−0.56 to −0.95).
+
+That second number is strong but it cannot be taken at face value, because
+`fold_rise = peak / baseline` puts baseline in the denominator: noise alone
+manufactures a negative correlation. The disambiguating regression is log
+peak on log baseline, whose slope b would be 0 if the peak were independent
+of the starting titre and 1 if there were no ceiling:
+
+| antigen | n | b | 95% CI |
+|---|---|---|---|
+| PT | 59 | 0.447 | [+0.24, +0.62] |
+| PRN | 59 | 0.082 | [−0.16, +0.34] |
+| FHA | 59 | 0.514 | [+0.24, +0.75] |
+| FIM2/3 | 31 | 0.354 | [+0.14, +0.54] |
+| DT | 31 | 0.298 | [+0.06, +0.44] |
+| TT | 31 | 0.008 | [−0.08, +0.07] |
+
+**b = 0.326**, with CIs excluding zero in 4 of 6 — and the training and
+held-out blocks give 0.326 independently. So the ceiling is real and
+partial: ten times the starting antibody buys about twice the peak. Part of
+the −0.70 is biology and part is arithmetic, and neither accounts for it
+alone.
+
+This is a mechanism the model lacked. Antibody *cleared* antigen but did not
+*mask* it, and masking is what a ceiling on boosting looks like
+mechanistically. See the next section.
+
+## A third improvement that did not work: antibody epitope masking
+
+The ceiling above (b = 0.326) is a real mechanism the model lacked. Antibody
+*cleared* antigen in the ODE (`ag_clear_ab`) but did not *mask* it, and
+masking is what a ceiling on boosting looks like mechanistically: bound
+antibody blocks BCR access to its epitope and FcgammaRIIB ligation raises the
+B cell's activation threshold. So it was implemented properly —
+B-cell-specific, because immune complexes are taken up *better* by DCs and
+macrophages through FcgammaR, so T-cell help must not be masked, and
+germinal-centre antigen on follicular DCs is antibody-complexed by
+construction.
+
+One parameter, `k_ab_mask`, the antibody level at which half the remaining
+epitopes are inaccessible. Default `inf`, which is a bit-identical no-op
+(verified: max |dIgG| = 0.0 against the pre-change model), so no previously
+calibrated result moved.
+
+It pushes the model the wrong way, monotonically across the whole grid:
+
+| k_ab_mask | model b | fold median | fold 5-95 width |
+|---|---|---|---|
+| inf (off) | **0.157** | 3.42x | 19.2x |
+| 20,000 | 0.141 | 3.27x | 19.4x |
+| 4,000 | 0.117 | 3.03x | 18.8x |
+| 1,000 | 0.096 | 2.81x | 17.0x |
+| 120 | 0.076 | 2.44x | 14.6x |
+
+Human b is 0.326. The unmasked model is already at 0.157 — its peak is
+**too insensitive** to what a subject brought to the boost, not too
+sensitive. Masking suppresses the peak hardest in exactly the subjects who
+start highest, so it drives b further down. The fit selects `inf`, which is
+to say: do not use this.
+
+The hypothesis was reasonable, the implementation was right, and the data
+said no. `k_ab_mask` stays in the model, disabled, because the mechanism is
+real biology and a future version with a reworked memory compartment may
+need it once b is approached from the correct side.
+
+**What the failure actually revealed** is more useful than the fix would
+have been: the model under-rewards prior immunity.
+
+### Where the boost chain breaks
+
+Running one subject at prime doses spanning 100x and taking log-log slopes
+against dose localises it exactly:
+
+| quantity at / after the boost | slope vs prime dose |
+|---|---|
+| baseline IgG at boost | **+0.976** (near proportional) |
+| TH memory at boost | +0.873 |
+| B memory at boost | +0.679 |
+| **activated B peak after boost** | **+0.004** |
+| plasma peak | −0.095 |
+| peak IgG | +0.182 |
+
+Memory accumulates correctly, and then stops mattering. A subject with
+**23x the memory B cells** (193 vs 4,452) mounts an **identical** activated-B
+response (3,676 vs 3,933). Everything upstream of B-cell activation scales;
+nothing downstream does.
+
+The first suspect was crowding — memory counts toward `b_lym` in `crowd_b`,
+so a large memory pool could throttle its own response. Measured, it does
+not: `crowd_b` moves only 0.999 to 0.980 across that 23x range, which is why
+raising `f_carry_b` 18-fold changed b by −0.001.
+
+The actual mechanism is the clearance term. A subject with a strong prime
+carries ~100x more antibody into the boost (97 vs 9,785), and
+`ag_clear_ab * Ag * ab_eff` destroys their boost dose before their memory
+pool can use it. The model's ceiling is not missing — it is **too severe**,
+and it cancels the memory advantage exactly. That is also why adding masking
+made b worse: it piled a second suppression on top of one already too strong.
+
+### Four things tried, none shippable
+
+| change | b | cost |
+|---|---|---|
+| shipped | 0.154 | — |
+| `k_ab_mask` (masking) | 0.076–0.157 | wrong direction |
+| `f_carry_b` x18 | 0.153 | no effect |
+| `b_mem_recall` 31 to 1000 | 0.276 | peak day 42 to 58 d, fold 3.23x to 2.34x |
+| `plasma_diff` 0.6 to 1.2 | 0.226 | subject spread collapses 18.8x to 9.7x |
+| `ag_clear_ab` to 0 | 0.593 | fold-rise 26x, peak day 12 to 39 d |
+| `mem_ag_ratio` (separate memory antigen threshold) | 0.131–0.145 | wrong direction |
+
+Human b is 0.326. `plasma_diff` and `b_mem_recall` each move b a third to a
+half of the way there, and each breaks something the model is already
+validated on — peak-day timing, fold-rise magnitude, or the between-subject
+spread that the prediction bands depend on. Trading a validated target for an
+unvalidated one is not an improvement.
+
+The last attempt was the most strongly motivated by the diagnosis: a memory
+B cell carries a higher-affinity BCR and a lower activation threshold, which
+is why a boost works at a dose that would barely prime. Splitting the antigen
+Hill constant so memory activates at a fraction of what naive needs should
+have let memory respond after clearance stripped the dose. It did the
+opposite (b 0.166 to 0.131, activated-B slope going negative), because
+dropping the threshold saturates the memory gate and it stops discriminating
+between subjects at all.
+
+**Conclusion: the flat boost peak is structural.** It needs an affinity-
+resolved memory compartment whose recall is not gated by the same antigen
+pool that pre-existing antibody is destroying — a rebuild of the B-cell side,
+not a parameter. Both inert parameters (`k_ab_mask`, `mem_ag_ratio`) stay in
+the model at their no-op defaults, numerically verified as exact no-ops
+(max |dIgG| = 0.0; b identical to three decimals), so that a future rework
+has the mechanisms already wired and the measurements recorded at the site of
+the defect.
+
+**What this means for reading the tool:** the model's between-subject spread
+is driven by HLA and priming capacity, and it does NOT reproduce the real
+dependence of a boost on what the subject already had. So its prediction
+bands are too narrow (73% coverage, above) and it will not tell you that a
+highly pre-immune person boosts proportionally less.
+
 ## Prediction bands, and a check almost nobody runs
 
 Every simulation panel used to show one line. One line implies a precision

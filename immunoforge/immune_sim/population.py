@@ -271,11 +271,19 @@ def run(seq=None, epitope_csv=None, n=200, seed=0, platform="mrna_lnp",
         df = sim.run(n_steps=n_steps)
         boost = max(inject_days) if len(inject_days) > 1 else None
         fold = np.nan
+        base_igg = peak_post = np.nan
         if boost:
             pre = df[df.day < boost]
             post = df[df.day >= boost]
             if len(pre) and len(post):
-                fold = float(post.IgG.max() / max(pre.IgG.iloc[-1], 1e-9))
+                # Recorded as the PAIR, not just their ratio. The ratio alone
+                # cannot distinguish a real ceiling (peak rising
+                # sub-proportionally with baseline) from the arithmetic of
+                # dividing by a noisy baseline -- which is the whole question
+                # in fit_masking.py.
+                base_igg = float(pre.IgG.iloc[-1])
+                peak_post = float(post.IgG.max())
+                fold = float(peak_post / max(base_igg, 1e-9))
         if bands and len(traj) < BAND_MAX_SUBJECTS:
             if band_day is None:
                 band_day = df.day.to_numpy()
@@ -285,7 +293,8 @@ def run(seq=None, epitope_csv=None, n=200, seed=0, platform="mrna_lnp",
             # would silently misalign the whole band.
             if len(df) == len(band_day):
                 traj.append(df[band_cols].to_numpy(dtype=float))
-        rec.update(peak_IgG=float(df.IgG.max()),
+        rec.update(baseline_IgG=base_igg, peak_post_IgG=peak_post,
+                   peak_IgG=float(df.IgG.max()),
                    peak_CTL=float(df.TC_active.max()),
                    peak_B_memory=float(df.B_memory.iloc[-1]),
                    fold_rise=fold,

@@ -1,0 +1,55 @@
+{
+  "PT": {
+    "accessions": [
+      "P04977",
+      "P04978",
+      "P04979",
+      "C0MPK8",
+      "P04981"
+    ],
+    "file": "PT.fasta",
+    "n_chains": 5,
+    "total_aa": 1007
+  },
+  "PRN": {
+    "accessions": [
+      "P14283"
+    ],
+    "file": "PRN.fasta",
+    "n_chains": 1,
+    "total_aa": 910
+  },
+  "FHA": {
+    "accessions": [
+      "P12255"
+    ],
+    "file": "FHA.fasta",
+    "n_chains": 1,
+    "total_aa": 3590
+  },
+  "FIM2/3": {
+    "accessions": [
+      "Q5I8X0",
+      "Q5I8W9"
+    ],
+    "file": "FIM23.fasta",
+    "n_chains": 2,
+    "total_aa": 389
+  },
+  "DT": {
+    "accessions": [
+      "P00588"
+    ],
+    "file": "DT.fasta",
+    "n_chains": 1,
+    "total_aa": 567
+  },
+  "TT": {
+    "accessions": [
+      "P04958"
+    ],
+    "file": "TT.fasta",
+    "n_chains": 1,
+    "total_aa": 1315
+  }
+}
