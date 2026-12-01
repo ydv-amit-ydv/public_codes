@@ -561,6 +561,16 @@ KLGGALQAK  HLA-A*03:01, HLA-A*11:01"></textarea>
     <input type="checkbox" id="sim_repl" style="width:auto">
   </div>
 
+  <h3>How many people <span class="q" data-h="sim_popn">?</span></h3>
+  <label class="i"><input type="radio" name="sim_who" value="one" checked>
+    One subject, carrying every trained allele</label>
+  <label class="i"><input type="radio" name="sim_who" value="many">
+    A population of virtual subjects</label>
+  <div class="grid2" id="sim_popbox" style="display:none;margin-top:4px">
+    <span>How many</span>
+    <input type="number" id="sim_popn" value="150" min="10" max="1000" step="10">
+  </div>
+
   <div style="margin-top:14px">
     <button class="primary" id="sim_run_btn">Simulate the response</button>
   </div>
@@ -597,7 +607,7 @@ KLGGALQAK  HLA-A*03:01, HLA-A*11:01"></textarea>
     <div class="muted sm" id="sim_describe"></div>
    </div>
 
-   <div class="card">
+   <div class="card" id="sim_panelcard">
     <b>Predicted response</b>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 8px">
       <label class="sm"><input type="checkbox" id="sim_logy"> log scale</label>
@@ -614,6 +624,13 @@ KLGGALQAK  HLA-A*03:01, HLA-A*11:01"></textarea>
      <span class="muted sm" id="sim_epnote"></span>
     </div>
     <div style="overflow:auto;max-height:420px;margin-top:6px" id="sim_eptable"></div>
+   </div>
+
+   <div class="card" id="sim_popcard" style="display:none">
+    <b>The population</b>
+    <div class="muted sm" id="sim_popcov" style="margin:4px 0 8px"></div>
+    <div id="sim_popplot" style="height:360px"></div>
+    <div class="muted sm" id="sim_popnote" style="margin-top:6px"></div>
    </div>
 
    <div class="card">
@@ -781,6 +798,7 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.da
 
 /* ---------- help: a small ? next to every parameter ---------- */
 const HELP = {
+ sim_popn: "One subject carries every allele the models were trained on, which is nobody. A population samples HLA genotypes from measured allele frequencies and varies how strongly each subject was primed before the boost, so the answer is a distribution you can compare against the spread of real people. Note the coverage line: these are the people this model can speak for, not a sample of everyone.",
  sc_mode: "<b>Formulations</b> holds the antigen fixed and varies the vaccine, so the difference you see is the platform or adjuvant. <b>Antigens</b> holds the vaccine fixed and varies the protein, so the difference is the antigen. Comparing both at once tells you nothing, which is why they are separate modes.",
  sim_predictor: "Which of immune_sim's own models ranks the epitopes. The <b>pan-allele core-scan</b> model is the better one on a pathogen it has never seen - median ROC-AUC 0.873 against 0.766 for class I - but it scores every peptide length at every binding register, so it takes several times longer on a long protein. Neither is as good as a finished run of this engine's eleven fused predictors, which is the first antigen option above.",
  sc_antigen: "Every arm uses the same antigen, so the comparison is about the formulation. To compare ANTIGENS instead, use the Controls preset, which varies the antigen and holds the formulation fixed.",
@@ -2262,8 +2280,15 @@ function simPlot(el, traces, title, yTitle, extra){
     return;
   }
   const pal = ["#3b6fe0","#1e8a4c","#d9822b","#7a4fbf","#0d8b8b","#b03060","#6b7280","#a86a00"];
-  traces.forEach((t,i) => { t.type="scatter"; t.mode="lines";
-    t.line = Object.assign({width:2, color:pal[i%pal.length]}, t.line||{}); });
+  // Only style traces that have not declared a type. Forcing scatter/lines
+  // on everything turned the population box plot into a line chart of
+  // subject index against fold-rise, which looks like data and is not.
+  traces.forEach((t,i) => {
+    if (!t.type){ t.type = "scatter"; t.mode = t.mode || "lines"; }
+    if (t.type === "scatter"){
+      t.line = Object.assign({width:2, color:pal[i%pal.length]}, t.line||{});
+    }
+  });
   const grid = simCss("--line"), fg = simCss("--fg"), muted = simCss("--muted");
   Plotly.react(el, traces, Object.assign({
     title:{text:title, font:{size:13, color:fg}, x:0, xanchor:"left"},
@@ -2327,7 +2352,17 @@ async function simInit(){
       : `${seq.length.toLocaleString()} residues`
         + (bad.length ? ` <span class="bad">— not amino acids: ${bad.join(", ")}</span>` : "");
   };
-  $("sim_run_btn").onclick = simRun;
+  document.querySelectorAll('input[name="sim_who"]').forEach(r =>
+    r.onchange = () => {
+      const many = document.querySelector('input[name="sim_who"]:checked').value === "many";
+      $("sim_popbox").style.display = many ? "" : "none";
+      $("sim_run_btn").textContent = many
+        ? "Simulate a population" : "Simulate the response";
+    });
+  $("sim_run_btn").onclick = () => {
+    const many = document.querySelector('input[name="sim_who"]:checked').value === "many";
+    return many ? simRunPopulation() : simRun();
+  };
   $("sim_csv").onclick = () => simDownloadCsv();
 }
 
@@ -2347,6 +2382,144 @@ function simPayload(){
     resolution_h: Number($("sim_res").value),
     replicating: $("sim_repl").checked,
   };
+}
+
+/* ---- population mode: a distribution, not a point ------------------- */
+let SIMPOLL = null;
+
+async function simRunPopulation(){
+  const n = Number($("sim_popn").value) || 150;
+  const pay = Object.assign(simPayload(), {n});
+  $("sim_empty").style.display = "none";
+  $("sim_results").style.display = "none";
+  $("sim_busy").style.display = "";
+  $("sim_busymsg").textContent = `Simulating ${n} virtual subjects.`;
+  $("sim_run_btn").disabled = true;
+  let id;
+  try{
+    const r = await fetch("api/sim/population", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify(pay)});
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    id = j.id;
+  }catch(e){
+    $("sim_busy").style.display = "none";
+    $("sim_empty").style.display = "";
+    $("sim_empty").innerHTML = `<b class="bad">Could not start</b>`
+      + `<div class="sm">${esc(e.message)}</div>`;
+    $("sim_run_btn").disabled = false;
+    return;
+  }
+  clearInterval(SIMPOLL);
+  SIMPOLL = setInterval(async () => {
+    let d;
+    try { d = await (await fetch("api/sim/population/" + id)).json(); }
+    catch(e){ return; }
+    try {
+      const jb = await (await fetch("api/jobs/" + id)).json();
+      if (jb && jb.stages){
+        const st = jb.stages.find(x => x.state === "running");
+        if (st) $("sim_busymsg").textContent = st.msg || st.label;
+      }
+    } catch(e){ /* progress is cosmetic */ }
+    if (d.state === "done" || d.state === "failed"){
+      clearInterval(SIMPOLL);
+      $("sim_busy").style.display = "none";
+      $("sim_run_btn").disabled = false;
+      if (d.state === "failed" || !d.summary){
+        $("sim_empty").style.display = "";
+        $("sim_empty").innerHTML = `<b class="bad">Population run failed</b>`
+          + `<div class="sm">${esc(d.error || "no result")}</div>`;
+        return;
+      }
+      renderPopulation(d);
+    }
+  }, 1500);
+}
+
+function renderPopulation(d){
+  $("sim_results").style.display = "";
+  $("sim_popcard").style.display = "";
+  ["sim_panelcard","sim_epcard"].forEach(id => { const e=$(id); if(e) e.style.display="none"; });
+  const s = d.summary;
+  const cov = Object.entries(s.hla_coverage || {})
+    .map(([k,v]) => `${k} ${Math.round(v*100)}%`).join(", ");
+  $("sim_popcov").innerHTML =
+    `${s.n_subjects} virtual subjects, ${s.n_responders} with a predictable `
+    + `response. <b>HLA frequency this model can speak for: ${esc(cov)}.</b> `
+    + `These are not a sample of real people &mdash; they are a sample of the `
+    + `people whose HLA types the models were trained on.`;
+  $("sim_title").textContent = `Population · ${s.n_subjects} subjects`;
+
+  const col = (name) => {
+    const i = d.columns.indexOf(name);
+    return i < 0 ? [] : d.rows.map(r => r[i]).filter(v => v != null && isFinite(v) && v > 0);
+  };
+  const fold = col("fold_rise");
+  const obs = d.observed || {};
+
+  // The vendored Plotly is the BASIC bundle, which registers only bar, pie
+  // and scatter - no box and no histogram. Asking for a box trace silently
+  // produced a line chart of subject index against fold-rise, which looks
+  // like data and is not. So the distribution is drawn the same way the
+  // Evidence tab draws one: a bar from the 5th to the 95th percentile, a
+  // marker at the median, and for the model the individual subjects as dots.
+  const pct = (arr, q) => {
+    if (!arr.length) return 0;
+    const a = [...arr].sort((x,y)=>x-y);
+    const i = (a.length - 1) * q / 100;
+    const lo = Math.floor(i), hi = Math.ceil(i);
+    return lo === hi ? a[lo] : a[lo] + (a[hi]-a[lo]) * (i-lo);
+  };
+  const names = ["model"].concat(Object.keys(obs));
+  const lo = [pct(fold,5)].concat(Object.keys(obs).map(k=>obs[k].p05));
+  const hi = [pct(fold,95)].concat(Object.keys(obs).map(k=>obs[k].p95));
+  const mid = [pct(fold,50)].concat(Object.keys(obs).map(k=>obs[k].median));
+  const acc = simCss("--acc"), muted = simCss("--muted"), bar = simCss("--bar");
+
+  const traces = [
+    {x:names, y:hi.map((h,i)=>h-lo[i]), base:lo, type:"bar", width:0.55,
+     marker:{color:names.map((n,i)=> i===0 ? acc : bar)},
+     name:"5th to 95th percentile", hoverinfo:"skip"},
+    {x:names, y:mid, type:"scatter", mode:"markers",
+     marker:{symbol:"line-ew-open", size:24, color:muted, line:{width:2}},
+     name:"median", hovertemplate:"median %{y:.2f}<extra></extra>"},
+  ];
+  if (fold.length){
+    traces.push({
+      x:fold.map(()=> "model"), y:fold, type:"scatter", mode:"markers",
+      marker:{size:5, color:acc, opacity:0.35},
+      name:`each of ${fold.length} virtual subjects`,
+      hovertemplate:"%{y:.2f}<extra></extra>"});
+  }
+  simPlot($("sim_popplot"), traces,
+          "Antibody fold-rise: this model against real subjects",
+          "fold-rise after the boost",
+          {yaxis:{type:"log", title:"fold-rise after the boost"},
+           showlegend:true, barmode:"overlay"});
+
+  const q = (k) => s[k] && s[k].median != null
+    ? `${s[k].median.toFixed(2)} (5-95% ${s[k].p05.toFixed(2)}–${s[k].p95.toFixed(2)})`
+    : "—";
+  $("sim_popnote").innerHTML =
+    `Model fold-rise ${q("fold_rise")}; peak day ${q("peak_day")}. `
+    + `The grey boxes are the 5th to 95th percentile of REAL held-out CMI-PB `
+    + `subjects, one per antigen. The spread parameter was fitted on the `
+    + `training half of those subjects; these are the held-out half.`;
+
+  const K = [
+    ["Subjects", s.n_subjects, "virtual people"],
+    ["Median fold-rise", (s.fold_rise.median||0).toFixed(2)+"×", "after the boost"],
+    ["5-95% spread", s.fold_rise.p05 ? (s.fold_rise.p95/s.fold_rise.p05).toFixed(1)+"×" : "—", "between people"],
+    ["Median peak day", Math.round(s.peak_day.median||0)+" d", "after the first dose"],
+    ["Non-responders", Math.round((s.non_responder_fraction||0)*100)+"%", "no predictable epitopes"],
+  ];
+  $("sim_kpis").innerHTML = K.map(([k,v,sub]) =>
+    `<div class="kpi"><b>${v}</b><span>${esc(k)}</span>`
+    + `<span class="sm" style="display:block">${esc(sub)}</span></div>`).join("");
+  $("sim_prov").textContent = "";
+  $("sim_describe").textContent = "";
+  simLoadVerdicts();
 }
 
 async function simRun(){
@@ -2381,6 +2554,9 @@ async function simRun(){
 }
 
 function simRender(j){
+  // the population view hides these; a single-subject run restores them
+  ["sim_panelcard","sim_epcard"].forEach(id => { const e=$(id); if(e) e.style.display=""; });
+  { const pc = $("sim_popcard"); if (pc) pc.style.display = "none"; }
   $("sim_results").style.display = "";
   const a = j.antigen;
   $("sim_title").textContent = a.name + (a.length ? ` · ${a.length} residues` : "");

@@ -19,6 +19,7 @@ import json
 import os
 import sys
 
+import pandas as pd
 from flask import jsonify, request, send_file
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -243,6 +244,83 @@ def _install_packages(job):
             "install them with conda instead.")
 
 
+def _population_job(job, a):
+    """One simulation per virtual subject, reported as a distribution."""
+    sys.path.insert(0, SIM)
+    import population as POP
+    import predict as PR
+
+    job.stage("epitopes", "Epitopes for the antigen", weight=1.0)
+    job.update("epitopes", state="running")
+    src = a["antigen_source"]
+    seq, epitope_csv = None, None
+    if src == "demo":
+        epitope_csv = os.path.join(SIM, "results", "demo_epitopes.csv")
+    elif src == "uniprot":
+        _n, seq = PR.fetch_uniprot(a["accession"])
+    else:
+        seq = "".join(c for c in a["sequence"].upper() if c.isalpha())
+        if len(seq) < 9:
+            raise RuntimeError("paste at least 9 amino acid residues")
+    job.finish_stage("epitopes")
+
+    job.stage("subjects", f"{a['n']} virtual subjects", weight=9.0,
+              total=a["n"])
+    job.update("subjects", state="running")
+
+    def progress(i, total):
+        job.update("subjects", done=i, msg=f"{i} of {total} simulated")
+
+    kw = dict(n=a["n"], platform=a["platform"], adjuvant=a["adjuvant"],
+              days=a["days"], progress=progress)
+    if a.get("sigma_prime") is not None:
+        kw["sigma_prime"] = float(a["sigma_prime"])
+    tab, summary = POP.run(seq=seq, epitope_csv=epitope_csv, **kw)
+    job.finish_stage("subjects")
+
+    keep = ["subject", "n_alleles_covered", "n_epitopes", "peak_IgG",
+            "peak_CTL", "fold_rise", "peak_day", "prime_multiplier"]
+    cols = [c for c in keep if c in tab.columns]
+    # The job runner calls fn(job) and discards its return value - a pipeline
+    # sets job.result itself - so returning the payload left the client with
+    # a finished job and nothing in it.
+    job.result = {"summary": summary,
+                  "columns": cols,
+                  "rows": tab[cols].round(4)
+                            .where(pd.notna(tab[cols]), None).values.tolist(),
+                  "observed": _observed_band()}
+    return job.result
+
+
+def _observed_band():
+    """The real CMI-PB subject spread, for drawing beside the prediction."""
+    try:
+        sys.path.insert(0, SIM)
+        import dataio
+        import pandas as _pd
+        import numpy as _np
+        from wetlab_validation import VACCINE_AG, per_subject, split_subjects
+        df = dataio.read("cmipb_ab_titer")
+        _tr, te = split_subjects(df, seed=0)
+        d = df[df.subject_id.isin(te)]
+        out = {}
+        for ag in VACCINE_AG:
+            s = _pd.DataFrame(per_subject(d, ag))
+            if len(s) < 5:
+                continue
+            f = s.fold_rise.values.astype(float)
+            f = f[_np.isfinite(f) & (f > 0)]
+            if len(f) < 5:
+                continue
+            out[ag] = {"n": int(len(f)),
+                       "p05": float(_np.percentile(f, 5)),
+                       "median": float(_np.median(f)),
+                       "p95": float(_np.percentile(f, 95))}
+        return out
+    except Exception:                                         # noqa: BLE001
+        return {}
+
+
 def _run_plan(job, steps):
     """Run the steps in order as one engine job, one stage each."""
     steps = [("deps", "Python packages the simulator needs", None)] + list(steps)
@@ -443,6 +521,46 @@ def register(app):
                            hint="Run it with: python3 immune_sim/sensitivity.py")
         with open(f) as fh:
             return jsonify(available=True, **json.load(fh))
+
+    @app.post("/api/sim/population")
+    def sim_population():
+        """Run N virtual subjects and return the distribution.
+
+        Runs in a job rather than in the request: a few hundred ODE solves
+        takes minutes, and a browser should not hold a connection open for
+        that. The job's result carries the per-subject table.
+        """
+        body = request.get_json(force=True) or {}
+        try:
+            n = int(body.get("n", 150))
+        except (TypeError, ValueError):
+            return jsonify(error="n must be a whole number"), 400
+        if not 10 <= n <= 1000:
+            return jsonify(error="n must be between 10 and 1000"), 400
+        args = {
+            "n": n,
+            "platform": str(body.get("platform", "protein")),
+            "adjuvant": str(body.get("adjuvant", "alum")),
+            "days": float(body.get("days", 240) or 240),
+            "sigma_prime": body.get("sigma_prime"),
+            "antigen_source": str(body.get("antigen_source", "demo")),
+            "accession": str(body.get("accession", "") or ""),
+            "sequence": str(body.get("sequence", "") or ""),
+        }
+        job = MANAGER.submit(lambda j, a=args: _population_job(j, a),
+                             kind="sim_population")
+        return jsonify(id=job.id)
+
+    @app.get("/api/sim/population/<job_id>")
+    def sim_population_result(job_id):
+        job = MANAGER.get(job_id)
+        if job is None:
+            return jsonify(error="no such job"), 404
+        snap = job.snapshot(with_log=False) if hasattr(job, "snapshot") else {}
+        out = {"state": job.state, "error": job.error}
+        if job.state == "done" and job.result:
+            out.update(job.result)
+        return jsonify(out)
 
     @app.get("/api/sim/validation")
     def sim_validation():
