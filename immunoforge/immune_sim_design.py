@@ -103,7 +103,7 @@ def _from_engine(run_id, name):
     return ep, (name or f"engine run {run_id[:8]}")
 
 
-def _from_sequence(seq, alleles, name, predictor="per_allele"):
+def _from_sequence(seq, alleles, name, predictor="pan"):
     """Epitopes from immune_sim's own models.
 
     `predictor` picks which one. The pan-allele core-scan model is the
@@ -232,7 +232,7 @@ def design(payload):
             raise ValueError(f"Could not fetch {acc} from UniProt: {e}")
         name = name or (fetched.split("|")[-1].strip()[:40] or acc)
         table, name, used = _from_sequence(seq, payload.get("alleles"), name,
-                                           payload.get("predictor", "per_allele"))
+                                           payload.get("predictor", "pan"))
         provenance = (f"{acc} fetched from UniProt, then scanned with "
                       f"immune_sim's own models \u2014 {used}")
     elif source == "demo":
@@ -246,7 +246,7 @@ def design(payload):
         seq, name = _clean_sequence(payload.get("sequence") or "", name)
         name = name or "query"
         table, name, used = _from_sequence(seq, payload.get("alleles"), name,
-                                           payload.get("predictor", "per_allele"))
+                                           payload.get("predictor", "pan"))
         provenance = (f"epitopes from immune_sim's own models \u2014 {used}. "
                       "An engine run would be a better input: on an unseen "
                       "pathogen these reach 0.873 ROC-AUC for class I and "
