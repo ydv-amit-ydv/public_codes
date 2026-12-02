@@ -42,6 +42,8 @@ from stats import (auc_ci_delong, bh_fdr, brier,         # noqa: E402
                    calibration, delong_test, fmt_p)
 import dataio                                            # noqa: E402
 
+EL_TRAIN = {}
+
 DATA = HERE / "data"
 MODELS = HERE / "models"
 RESULTS = HERE / "results"
@@ -81,6 +83,29 @@ def load_pan():
     return out
 
 
+def eluted_train_alleles():
+    """Alleles whose eluted ligands went INTO the shipped model.
+
+    From this change on, class I trains on eluted ligands, so a large part of
+    this script's own benchmark is training data. Those rows measure fit, not
+    generalisation, and printing them as validation would be the most
+    misleading thing this project could do. The provenance is read from the
+    model report rather than remembered, so it cannot drift out of date.
+    """
+    f = Path(__file__).resolve().parent / "models" / "pan_report.json"
+    if not f.exists():
+        return {}
+    try:
+        rep = json.loads(f.read_text())
+    except Exception:                                         # noqa: BLE001
+        return {}
+    out = {}
+    for mclass, d in rep.items():
+        if isinstance(d, dict) and d.get("trained_on_eluted"):
+            out[mclass] = set(d.get("eluted_train_alleles") or [])
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-per-allele", type=int, default=60000,
@@ -101,6 +126,21 @@ def main():
     if not old and not pan:
         sys.exit("no trained models found - run model.py / model_pan.py")
 
+    global EL_TRAIN
+    EL_TRAIN = eluted_train_alleles()
+    if EL_TRAIN:
+        print("\n" + "!" * 78)
+        print("  THIS IS NO LONGER AN INDEPENDENT BENCHMARK FOR: "
+              + ", ".join(sorted(EL_TRAIN)))
+        for k, v in sorted(EL_TRAIN.items()):
+            print(f"  class {k}: the shipped model was TRAINED on eluted "
+                  f"ligands from {len(v)} alleles.")
+        print("  Those alleles are marked IN_TRAINING below and their numbers")
+        print("  measure fit, not generalisation. Do not quote them.")
+        print("  The uncontaminated evidence for eluted training is:")
+        print("    eluted_transfer.py   8 alleles held out of BOTH assays")
+        print("    external_validation_pan.py --eluted   held-out pathogens")
+        print("!" * 78)
     print("Validation against mass-spectrometry eluted ligands")
     print(f"  {int((df.label == 1).sum()):,} ligands, "
           f"{int((df.label == 0).sum()):,} decoys, "
@@ -133,7 +173,12 @@ def main():
             cov = ("trained" if c["allele"] else
                    "group_only" if c["group"] else
                    "locus_only" if c["locus"] else "unknown")
+        # An allele whose own eluted ligands were used for training is not
+        # being validated here at all, whatever its affinity coverage says.
+        if allele in EL_TRAIN.get(mclass, set()):
+            cov = "IN_TRAINING"
         rec["coverage"] = cov
+        rec["eluted_in_training"] = allele in EL_TRAIN.get(mclass, set())
 
         # --- pan model: every length, pooled alleles ---------------------
         p_pan = None
@@ -224,13 +269,16 @@ def main():
             print(f"    pan  PPV@1%   median {s.pan_ppv_1pct.median():.3f}  "
                   f"PPV@0.1% median {s.pan_ppv_01pct.median():.3f}")
         print("\n    stratified by how much of the allele the model saw:")
-        for cov in ("trained", "group_only", "locus_only", "unknown"):
+        for cov in ("IN_TRAINING", "trained", "group_only",
+                    "locus_only", "unknown"):
             g = s[s.coverage == cov]
             if g.empty or g.pan_auc.notna().sum() == 0:
                 continue
+            tag = "  <- TRAINING DATA, NOT VALIDATION" \
+                if cov == "IN_TRAINING" else ""
             print(f"      {cov:11s} {len(g):2d} alleles  "
                   f"ROC-AUC median {g.pan_auc.median():.3f}  "
-                  f"PPV@1% median {g.pan_ppv_1pct.median():.3f}")
+                  f"PPV@1% median {g.pan_ppv_1pct.median():.3f}{tag}")
         c = s[s.get("auc_diff", pd.Series(dtype=float)).notna()] \
             if "auc_diff" in s else pd.DataFrame()
         if not c.empty:

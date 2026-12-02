@@ -410,7 +410,14 @@ def main():
     ap.add_argument("--encoding", default="hierarchy",
                     choices=("pseudo", "hybrid", "hierarchy"),
                     help="how an allele is described to the model")
-    ap.add_argument("--eluted", default="none",
+    # Class I trains on eluted ligands by DEFAULT as of this change. Measured
+    # on 8 alleles held out of BOTH assays: ROC-AUC +0.179 (8/8) and PPV@1%
+    # +0.327 (7/8), every fold p < 1e-4, with the allele-shuffle control
+    # confirming the gain is allele-specific rather than generic presentation
+    # signal. No cost on the trained alleles (affinity test set 0.921 ->
+    # 0.928). Class II is NOT included: it was tested and failed there.
+    # See eluted_transfer.py and VALIDATION.md.
+    ap.add_argument("--eluted", default="I",
                     help="classes to ALSO train on eluted ligands "
                          "('II', 'I,II', or 'none'). Default none: whether "
                          "this helps is being measured by "
@@ -449,6 +456,7 @@ def main():
         ys = tr.y.values
         als = tr.allele.values
         sw = np.ones(len(tr))
+        eluted_alleles = []
         if mclass in [c.strip() for c in args.eluted.split(",")]:
             el = load_eluted(mclass, exclude_peptides=set(te.peptide), seed=SEED)
             if el is not None and len(el):
@@ -456,6 +464,7 @@ def main():
                 ys = np.concatenate([ys, el.y.values])
                 als = np.concatenate([als, el.allele.values])
                 sw = np.concatenate([sw, el.w.values])
+                eluted_alleles = sorted(el.allele.unique())
                 alleles = sorted(set(alleles) | set(el.allele.unique()))
                 print(f"  + {len(el):,} eluted-ligand rows over "
                       f"{el.allele.nunique()} alleles "
@@ -490,7 +499,13 @@ def main():
             per[a] = round(float(roc_auc_score(y[m], pred[m])), 3)
             print(f"      {a:16s} n={int(m.sum()):5d}  AUC {per[a]:.3f}")
 
+        # Recorded so validate_eluted.py can tell that its own benchmark is
+        # now partly training data. Reporting training-set performance as
+        # validation would be the single most misleading thing this project
+        # could do, so the fact is stored with the model, not remembered.
         report[mclass] = {"n_rows": int(len(df)), "n_alleles": len(alleles),
+                          "trained_on_eluted": bool(eluted_alleles),
+                          "eluted_train_alleles": eluted_alleles,
                           "metrics": rows, "per_allele": per,
                           "blend_weights": dict(zip(ens.names,
                                                     [round(float(x), 3)

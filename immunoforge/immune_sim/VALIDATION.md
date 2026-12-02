@@ -703,6 +703,100 @@ So: **read an uncalibrated band as a floor on the real spread.** A result
 just outside it is not excluded; a result far outside it is genuinely
 unusual.
 
+## The one that worked: eluted-ligand training for class I
+
+Zero-shot allele transfer was the biggest limit on the epitope layer. The
+model is trained on affinity measurements covering 9 class I alleles; on an
+allele it has never seen, PPV@1% fell from 0.835 to 0.125. Pseudo-sequence
+encoding was tried for this and failed (next section). The other standard
+route, and NetMHCpan 4.x's headline advance, is to train on
+mass-spectrometry eluted ligands alongside affinity. For class I this
+project holds **755,074 eluted rows over 32 alleles** against 45,971
+affinity rows over 9. It had been tested for class II only, where it failed,
+and never asked for class I.
+
+### Getting the question right
+
+The eluted set *is* the validation benchmark, so training on it naively
+turns every benchmark allele into a trained allele and the headline number
+rises for the wrong reason. `eluted_transfer.py` therefore partitions by
+allele. The held-out alleles contribute **nothing**: not their eluted rows,
+and not their peptides, which are stripped from the training set wherever
+else they appear, because a peptide can occur under several alleles. Here
+that removed **258,144 peptides** and cut training from 32 alleles to 24.
+
+Two models, same folds, same seed, one difference.
+
+### Result on 8 alleles held out of both assays
+
+| allele | PPV@1% base | PPV@1% + eluted | AUC base | AUC + eluted |
+|---|---|---|---|---|
+| HLA-C*04:01 | 0.139 | **0.574** | 0.671 | 0.923 |
+| HLA-C*05:01 | 0.065 | **0.484** | 0.692 | 0.925 |
+| HLA-B*15:01 | 0.205 | **0.605** | 0.740 | 0.914 |
+| HLA-B*40:01 | 0.008 | **0.344** | 0.679 | 0.905 |
+| HLA-A*29:02 | 0.298 | **0.616** | 0.785 | 0.913 |
+| HLA-C*16:01 | 0.139 | **0.456** | 0.770 | 0.929 |
+| HLA-B*40:02 | 0.084 | **0.346** | 0.674 | 0.859 |
+| HLA-B*27:05 | 0.167 | 0.089 | 0.601 | 0.669 |
+
+**ROC-AUC median +0.179, better in 8/8. PPV@1% median +0.327, better in
+7/8.** Every fold p < 1e-4 by DeLong.
+
+The pattern has a mechanism rather than being luck: the largest gains are
+**HLA-C**, which has *no affinity training data at all*, so eluted ligands
+are its only possible source of information. HLA-B*27:05 is the lone
+regression, and B27 is atypical in its P2 anchor.
+
+### Two controls, because a gain that size needs a reason to be believed
+
+**Is it allele-specific, or just "what a presented peptide looks like"?**
+Eluted training could teach allele-specific binding, or the
+allele-independent signature of presentation — length, terminal residues,
+proteasome preference — which separates real ligands from random decoys
+whatever the allele. The benchmark's decoys are random unobserved peptides,
+so the second alone would lift every number without the model knowing
+anything new about the allele in front of it. Scoring the same peptides
+under a **wrong** allele keeps the peptides and destroys the allele
+information, so the correct-minus-wrong gap is what the model actually knows
+about that allele. The gap **widens, +0.031 to +0.083**. The gain is genuine
+allele specificity.
+
+**Does it damage what already worked?** On the held-out affinity test set —
+a different assay, peptide-disjoint, the 9 trained alleles — ROC-AUC goes
+**0.921 to 0.928** (p = 0.0004). It helps slightly there too.
+
+**Independent pathogen-level check.** Leave-one-pathogen-out on affinity
+data, which the eluted set cannot contaminate, gives a per-fold median
+difference of **+0.008, better in 7/8**. That is small and within the 0.029
+rebuild noise floor taken alone, and it is reported as what it is: the
+direction is consistently positive, and LOPO tests the *trained* alleles,
+where eluted data has least to add. The gains concentrate in the folds that
+started weakest (Vaccinia 0.849→0.875, Homo sapiens 0.861→0.899) and vanish
+where the baseline was already ≥0.95. There is nothing to win at the
+ceiling.
+
+### Shipped, and what it costs
+
+`model_pan.py --eluted` now defaults to **`I`**. Class II is excluded: it was
+tested there and failed.
+
+The cost is that **this project's own eluted benchmark is no longer an
+independent test of class I.** 222,432 eluted rows over all 32 alleles went
+into the shipped model, so `validate_eluted.py` is now measuring fit on
+those alleles, not generalisation. Rather than leave that as a footnote
+someone might miss, the model records which alleles came in through eluted
+training, and `validate_eluted.py` reads that provenance, marks those
+alleles **`IN_TRAINING`**, prints a banner saying their numbers measure fit
+and must not be quoted, and points at the two tests that are still honest:
+`eluted_transfer.py` (alleles held out of both assays) and
+`external_validation_pan.py --eluted` (held-out pathogens).
+
+That is a real loss of a benchmark in exchange for a real gain in the model.
+It is the right trade for a tool meant to be used — a user whose HLA type is
+outside the nine trained alleles now gets a shortlist that is roughly 3 to
+40 times more precise — but it has to be stated, not absorbed quietly.
+
 ## A second improvement that did not work: MHC pseudo-sequences
 
 The largest known weakness of the epitope layer is **zero-shot allele
@@ -756,9 +850,11 @@ matters if you want a ranking over a whole proteome rather than a top-1%
 shortlist. The default is the one that wins on the metric that decides
 which peptides get synthesised.
 
-**Zero-shot allele transfer therefore remains unsolved here.** If your HLA
-type is outside the nine trained class I alleles, treat the output as a
-weak ordering, not a shortlist. Section "Grade D" states this limit.
+**Zero-shot allele transfer is not solved by encoding.** It was later solved
+by *data* instead — eluted-ligand training, previous section, PPV@1% +0.327
+on alleles held out of both assays. That is worth keeping in view: the
+binding constraint here was never the model's representation of an allele,
+it was never having seen a peptide presented by one.
 
 ## Does the simulation read the antigen at all?
 
@@ -1002,11 +1098,15 @@ benchmark's own docstring rather than tuned away.
   literature values; routing and bias are relative scales. Not fitted.
 - **Protection or efficacy.** No challenge or efficacy data anywhere in this
   pipeline. Immunogenicity is not efficacy.
-- **A usable shortlist for an untrained HLA allele.** On the 9 trained class I
-  alleles the top 1% of the ranking is 84% real ligands; on an allele the
-  model has never seen it is 13%. Two encodings were built and measured to
-  close that gap and neither did (see "MHC pseudo-sequences" above). Outside
-  the trained alleles, read the output as a weak ordering only.
+- ~~**A usable shortlist for an untrained HLA allele.**~~ **This limit has
+  been lifted.** It used to read: the top 1% is 84% real ligands on a trained
+  allele and 13% on an unseen one. Eluted-ligand training raised the unseen
+  case to a median 0.456 PPV@1% across 8 alleles held out of both assays
+  (+0.327, better in 7/8), with the allele-shuffle control confirming the
+  gain is allele-specific. Two *encodings* were tried for this and failed;
+  the fix was data. Remaining caveats: HLA-B*27:05 regressed, class II is
+  unchanged, and the shortlist on an unseen allele is still worse than on a
+  trained one.
 - **Class II at all, beyond direction.** Median ROC-AUC 0.748 on an unseen
   pathogen, beating a composition-only baseline in 2 of 8. Four training
   alleles. Adding eluted ligands did not help. Treat class II calls as
@@ -1055,8 +1155,13 @@ correction, beating a composition baseline in 8 of 8. Class II is weak and the
 extra complexity does not help it: median AUC 0.748 against 0.754, better in
 only 5 of 8, and beating a composition baseline in only 2 of 8. On the
 independent mass-spectrometry set the same comparison came out +0.000 for
-class I and **−0.048** for class II. Zero-shot transfer to an allele never
-seen in training remains unsolved (PPV@1% 0.087 → 0.121, Wilcoxon p = 0.45).
+class I and **−0.048** for class II. Zero-shot transfer to an allele never seen in
+training **was the biggest limit and is now largely fixed**, by training on
+eluted ligands rather than by any change of architecture: PPV@1% +0.327
+(better in 7/8) and ROC-AUC +0.179 (8/8) on alleles held out of both assays.
+The cost is that this project's own eluted benchmark is now partly training
+data for class I, which `validate_eluted.py` states in a banner and marks
+per allele.
 
 The **boost kinetics** of the dynamic model are validated out-of-sample
 against 166 real human subjects, for one formulation (Tdap, protein + alum),
