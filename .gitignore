@@ -134,6 +134,11 @@ immunoforge/immune_sim/results/*.json
 !immunoforge/immune_sim/results/band_calibration.json
 !immunoforge/immune_sim/results/antigen_ranking.csv
 !immunoforge/immune_sim/results/antigen_ranking.json
+# the zero-shot allele transfer experiment: eluted-ligand training measured
+# on alleles held out of BOTH assays, with the allele-shuffle control that
+# says whether the gain is allele-specific or generic presentation signal
+!immunoforge/immune_sim/results/eluted_transfer.csv
+!immunoforge/immune_sim/results/eluted_transfer.json
 # the rejected-mechanism scans, cited in VALIDATION.md
 !immunoforge/immune_sim/results/masking_fit.csv
 !immunoforge/immune_sim/results/masking_fit.json
