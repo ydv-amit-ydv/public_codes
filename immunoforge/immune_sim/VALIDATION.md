@@ -792,6 +792,30 @@ and must not be quoted, and points at the two tests that are still honest:
 `eluted_transfer.py` (alleles held out of both assays) and
 `external_validation_pan.py --eluted` (held-out pathogens).
 
+### Not yet verified end to end (read this before trusting the banner)
+
+The shipped default is now `--eluted I`, and `model_pan.py` records the
+provenance while `validate_eluted.py` reads it. But the full chain was
+**never observed working**: the rebuild on 222,432 eluted rows is roughly
+5x slower than the affinity-only build and the session ended before it
+finished, so the `IN_TRAINING` banner has not actually been seen to fire.
+
+What that means concretely:
+
+- The **committed `models/pan_report.json` predates this change** and carries
+  no `trained_on_eluted` flag. `validate_eluted.py` then takes its documented
+  fallback and prints no banner, which is correct for that report but is NOT
+  the state the shipped code produces.
+- **Rebuild before quoting any eluted-benchmark number**:
+  `python3 -c "import model_pan; model_pan.main()" --realign 4 --classes I`,
+  then `python3 validate_eluted.py`. The banner and the `IN_TRAINING` stratum
+  should appear. If they do not, the provenance plumbing is broken and the
+  benchmark is silently reporting training-set performance as validation —
+  the exact failure this was built to prevent, so check it first.
+- The evidence for the improvement itself does NOT depend on any of this.
+  `results/eluted_transfer.{csv,json}` and `results/lopoI_eluted.csv` were
+  produced by completed runs and are committed.
+
 That is a real loss of a benchmark in exchange for a real gain in the model.
 It is the right trade for a tool meant to be used — a user whose HLA type is
 outside the nine trained alleles now gets a shortlist that is roughly 3 to
