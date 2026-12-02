@@ -1227,3 +1227,55 @@ PPV@1%, and the top 1% is the shortlist), class II eluted-ligand training
 direction, monotonically). All three remain in the code, disabled, with the
 measurements recorded. A tool whose failures are documented to the same
 standard as its successes is the point of this file.
+
+### Class II on eluted ligands: near chance, and it was hidden by a caught exception
+
+Fixing `CoreScan.__setstate__` made the class II arm of the eluted-ligand
+benchmark produce numbers for the first time. They are bad, and that matters
+more than the fix.
+
+| allele | coverage | ligands | AUC | PPV@1% |
+|---|---|---|---|---|
+| H2-IAg7 | unknown | 186 | 0.401 | 0.000 |
+| H2-IAb | unknown | 782 | 0.429 | 0.026 |
+| HLA-DRA*01:01/DRB1*08:01 | unknown | 486 | 0.525 | 0.093 |
+| HLA-DRB1*03:01 | locus_only | 186 | 0.538 | 0.081 |
+| human (pooled) | unknown | 474 | 0.544 | 0.029 |
+| HLA-DR | unknown | 725 | 0.554 | 0.117 |
+| HLA-DRB1*04:01 | **trained** | 181 | 0.587 | 0.000 |
+| HLA-DRB1*01:03 | group_only | 150 | 0.605 | 0.167 |
+| HLA-DRA*01:01/DRB1*10:01 | unknown | 238 | 0.650 | 0.167 |
+| HLA-DRB1 | locus_only | 387 | 0.674 | 0.182 |
+| HLA-DRB1*01:01 | **trained** | 376 | 0.686 | 0.280 |
+
+For comparison, class I on the same benchmark runs 0.96-0.999.
+
+Three things to take from this:
+
+1. **Two mouse alleles score below chance** (0.401, 0.429). That is not weak
+   learning, it is anti-correlated: the model prefers peptides the cell does
+   not present. Random would be 0.500.
+2. **Being in the training set barely helps.** DRB1*04:01 is `trained` and
+   scores 0.587 with PPV@1% of exactly 0.000 - of the top 1% of its 3,620
+   candidates, none were real ligands. DRB1*01:01, also trained, is the best
+   allele at 0.686. Meanwhile `locus_only` HLA-DRB1, which the model has never
+   seen as a specific allele, reaches 0.674. Allele identity is contributing
+   almost nothing; the model is scoring generic peptide properties.
+3. **Both trained alleles got worse, not better,** against the older model
+   (0.816 to 0.686, and 0.633 to 0.587). Neither difference is significant
+   (p=0.267, p=0.528) on 376 and 181 ligands, so this is not evidence of
+   regression - but it is certainly not evidence of improvement.
+
+Class II peptides are long and the binding register is open at both ends, so
+the core-scan assumption that one 9-mer register explains the peptide is far
+weaker than for class I. The honest statement is that **this model does not
+predict class II presentation**, and the class II arm of the eluted benchmark
+should be read as a measurement of that failure rather than as a score.
+
+Why it stayed hidden is the more useful lesson. The per-allele loop caught the
+`AttributeError` and wrote the message into a results column. A model that
+could not predict at all therefore looked exactly like an allele with no data:
+`nan`, next row. The benchmark had been reporting a total failure as absent
+data for as long as it had existed, and nobody reads an error string in column
+14 of a CSV. Catching per-item and recording the message is what made it
+invisible; a single unexpected exception type should have stopped the run.
