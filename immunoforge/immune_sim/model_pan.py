@@ -84,6 +84,25 @@ class CoreScan:
         self.model = None
         self.scaler = None
 
+    # -- unpickling old models ------------------------------------------
+    # Fields added after a model was built are simply absent from its
+    # pickle, and the first attribute access then raises AttributeError
+    # deep inside predict(). That is how class II silently scored nan
+    # across the whole eluted-ligand benchmark: pan_II.pkl predated
+    # allele_names, and the error was caught per-allele and recorded as a
+    # missing number rather than as a broken model. Defaults here mean an
+    # old pickle degrades to its original behaviour instead of crashing.
+    _DEFAULTS = {"base_kind": "gbm", "realign": 4, "seed": SEED,
+                 "n_alleles": 0, "allele_enc": None, "allele_names": None,
+                 "max_iter": 400, "hidden": (256, 128),
+                 "model": None, "scaler": None}
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        for k, v in self._DEFAULTS.items():
+            if k not in self.__dict__:
+                self.__dict__[k] = v
+
     # -- allele one-hot block -------------------------------------------
     def _with_allele(self, X, allele_idx):
         if self.allele_enc is not None:
