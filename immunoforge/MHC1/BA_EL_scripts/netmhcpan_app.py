@@ -211,6 +211,53 @@ def read_peptides(text):
     return out
 
 
+def context_sequences(text, mode):
+    """The sequences that give a window its flanking residues, or None if there are none.
+
+    NetChop scores the bond after a peptide's last residue and NetCTLpan folds a cleavage
+    term into its score, so both need the residues around the window, and both look a
+    window up by (Protein, Start). Which sequences supply that differs by mode:
+
+    scan       the input proteins.
+    fragments  the parent peptides. A window cut from the middle of a 20-mer really does
+               carry its neighbours, and build_peptides already labels every window with
+               its parent's name and its offset inside it, which is the same coordinate
+               system these tools index by. The flanks are short and the windows at the
+               parent's ends have none, which is what flank_context() records.
+    peptides   none. Rows are emitted as ("peptide", i, pep): every peptide shares one
+               name and Start is its position in the list, not an offset into anything,
+               so there is no coordinate system to look a cleavage site up in.
+    """
+    if mode == "scan":
+        return read_sequences(text)
+    if mode == "fragments":
+        return read_peptides(text)
+    return None
+
+
+def flank_context(peps, sequences):
+    """Add Flank_N / Flank_C / Cterm_Context to a window table.
+
+    How many real residues sit on each side of the window inside the sequence it was cut
+    from, and whether the bond NetChop scores (after the last residue) has anything
+    downstream of it at all. A window flush with its parent's C-terminus has none, so its
+    cleavage score is the network's padding rather than the protein's sequence: reported,
+    flagged, and left for the caller to filter rather than silently dropped.
+    """
+    out = peps.copy()
+    if not sequences:
+        return out
+    L = {n: len(q) for n, q in sequences}
+    start = out["Start"].astype(int)
+    plen = out["Peptide"].str.len().astype(int)
+    tot = out["Protein"].map(L)
+    out["Flank_N"] = (start - 1).where(tot.notna())
+    out["Flank_C"] = (tot - (start - 1) - plen).where(tot.notna())
+    out["Cterm_Context"] = out["Flank_C"].map(
+        lambda v: None if v != v else ("none" if v <= 0 else "partial" if v < 3 else "full"))
+    return out
+
+
 def build_peptides(text, mode, lengths, bounds=(8, 14)):
     """DataFrame[Protein, Start, Peptide] plus a list of warnings. `bounds` = accepted length of loose peptides.
 

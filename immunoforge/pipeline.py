@@ -62,10 +62,15 @@ def normalise(params):
     nmp = {"ba": bool((p.get("nmp") or {}).get("ba", True)),
            "rankS": float((p.get("nmp") or {}).get("rankS", 0.5)),
            "rankW": float((p.get("nmp") or {}).get("rankW", 2.0))}
-    if p.get("mode", "scan") != "scan" and (models["netctlpan"] or models["netchop"]):
-        raise ValueError("NetCTLpan and NetChop need the protein the peptides come from (cleavage depends on the "
-                         "surrounding residues, which a short input peptide does not carry): choose "
-                         "'Cut a protein / FASTA into fragments'.")
+    # These two need a coordinate system to look a cleavage site up in, not a long protein.
+    # "fragments" has one (parent name + offset), so the windows cut from a parent's interior
+    # are scored with their real neighbours; flank_context records how much each window had.
+    # "peptides" has none: every row is named "peptide" and Start is a list index.
+    if p.get("mode", "scan") == "peptides" and (models["netctlpan"] or models["netchop"]):
+        raise ValueError("NetCTLpan and NetChop need to know where each peptide sits in a longer sequence "
+                         "(cleavage depends on the neighbouring residues), and peptides given exactly as "
+                         "typed carry no such position. Choose 'Cut a protein / FASTA into fragments', or "
+                         "'Many peptides, cut each' to score windows against their parent peptide.")
     iedb = {"mask_choice": (p.get("iedb") or {}).get("mask_choice", "default"),
             "positions": str((p.get("iedb") or {}).get("positions", ""))}
     if iedb["mask_choice"] not in ci.MASK_CHOICES:
@@ -231,7 +236,7 @@ def run(params, job):
     manual = p["funnel"]["mode"] == "manual"
     failed = []                                  # models that broke and were skipped (see guard.py)
     n_selected = sum(bool(v) for v in m.values())
-    seqs = nm.read_sequences(p["text"]) if p["mode"] == "scan" else None
+    seqs = nm.context_sequences(p["text"], p["mode"])
     fstats = []
     nmp = mix = pri = iedb = mhcf = ctl = chop = None
     if manual:
@@ -287,7 +292,7 @@ def run(params, job):
                 warns += n
                 job.finish_stage("iedb_imm", f"{len(iedb):,} scores")
 
-        seqs = nm.read_sequences(p["text"]) if p["mode"] == "scan" else None
+        seqs = nm.context_sequences(p["text"], p["mode"])
         mhcf = ctl = chop = None
         if m["mhcflurry"]:
             got = try_model("MHCflurry", "mhcflurry", lambda: mf.predict(peps, p["alleles"], sequences=seqs, job=job), job, warns, failed)
@@ -328,6 +333,13 @@ def run(params, job):
                 base = base.merge(extra, on=["Protein", "Start", "Peptide", "Allele"], how="left")
         if chop is not None and not chop.empty:
             base = base.merge(chop, on=["Protein", "Start", "Peptide"], how="left")
+
+        # In "cut each" mode the sequence a window is scored against is the parent peptide, so its
+        # flanks are short and the windows at the parent's ends have none at all. Record what each
+        # window actually had, so a cleavage score computed against the network's padding is visible
+        # in the output rather than indistinguishable from one computed against real residues.
+        if p["mode"] == "fragments" and (chop is not None or ctl is not None):
+            base = nm.flank_context(base, seqs)
 
         # ---- 4. BigMHC. Chained: EL scores the pairs that could still become binders, IM only the pairs that did ----------
         bmres = None

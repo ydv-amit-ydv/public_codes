@@ -606,9 +606,9 @@ if _sh.which("tcsh", path="/usr/bin:/bin") and _sh.which("gawk", path="/usr/bin:
         h = c.post(f"/api/health/{name}?deep=1").get_json(); assert h["ok"], h
 else:
     print("skipped NetCTLpan/NetChop tests: tcsh and gawk are not installed")
-# they need the protein: loose peptides are refused with the reason
+# peptides given exactly as typed carry no position, so these two are still refused with the reason
 r = c.post("/api/pipeline/run", json={**proc, "mode": "peptides", "text": "GILGFVFTL", "models": {"netctlpan": True}})
-assert r.status_code == 400 and "need the protein" in r.get_json()["error"], r.get_json()
+assert r.status_code == 400 and "carry no such position" in r.get_json()["error"], r.get_json()
 # an unready bundle is refused up front
 nob = json.loads(json.dumps(settings)); nob["models"]["iedb_bundle"]["home"] = "/nonexistent"
 c.put("/api/config", json={"text": json.dumps(nob)})
@@ -856,11 +856,22 @@ assert pv["n_peptides"] == 1 and any("skipped 'pep1'" in w for w in pv["warnings
 # named input keeps its names
 pv = c.post("/api/pipeline/preview", json={**frag, "text": ">epA\nGILGFVFTLAA", "lengths": [9]}).get_json()
 assert pv["n_peptides"] == 3, pv
-# the protein-context tools are refused for fragments, as for loose peptides
-r = c.post("/api/pipeline/run", json={**frag, "models": {"netmhcpan": True, "netctlpan": True}})
-assert r.status_code == 400 and "NetCTLpan" in r.get_json()["error"], r.get_json()
-r = c.post("/api/pipeline/run", json={**frag, "funnel": {"mode": "manual", "stages": [{"models": ["netchop"]}]}})
-assert r.status_code == 400 and "needs the protein" in r.get_json()["error"], r.get_json()
+# the protein-context tools are ALLOWED for fragments: a window cut from a parent peptide carries
+# its neighbours, and build_peptides records the parent name and the offset these tools index by.
+# (The run may still fail for an uninstalled tool; what must not come back is the context refusal.)
+for body in ({**frag, "models": {"netmhcpan": True, "netctlpan": True}},
+             {**frag, "funnel": {"mode": "manual", "stages": [{"models": ["netchop"]}]}}):
+    err = (c.post("/api/pipeline/run", json=body).get_json() or {}).get("error", "")
+    assert "carry no such position" not in err, err
+
+# what each window actually had around it, so a cleavage score computed against padding is visible
+seqs = netmhcpan_app.context_sequences("GILGFVFTLAA", "fragments")
+assert seqs == [("pep1", "GILGFVFTLAA")], seqs
+assert netmhcpan_app.context_sequences("GILGFVFTL", "peptides") is None
+_t = netmhcpan_app.flank_context(netmhcpan_app.build_peptides("GILGFVFTLAA", "fragments", [9])[0], seqs)
+_g = {r.Peptide: (int(r.Flank_N), int(r.Flank_C), r.Cterm_Context) for r in _t.itertuples()}
+assert _g["GILGFVFTL"] == (0, 2, "partial"), _g        # two real residues after the scored bond
+assert _g["LGFVFTLAA"] == (2, 0, "none"), _g           # flush with the parent end: padding, not sequence
 # sizes are still required in this mode (they decide the cutting)
 r = c.post("/api/pipeline/run", json={**frag, "lengths": []})
 assert r.status_code == 400 and "length" in r.get_json()["error"], r.get_json()

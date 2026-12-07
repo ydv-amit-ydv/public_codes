@@ -52,8 +52,11 @@ def normalise(params):
         raise ValueError("Choose a model: " + ", ".join(MODELS))
     cls, label, needs_alleles, needs_prot, _, _ = MODELS[model]
     mode = p.get("mode", "scan")
-    if needs_prot and mode != "scan":
-        raise ValueError(f"{label} needs the protein the peptides come from: choose 'Cut a protein / FASTA into fragments'.")
+    if needs_prot and mode == "peptides":
+        raise ValueError(f"{label} needs to know where each peptide sits in a longer sequence (cleavage depends "
+                         f"on the neighbouring residues), and peptides given exactly as typed carry no such "
+                         f"position. Choose 'Cut a protein / FASTA into fragments', or 'Many peptides, cut each' "
+                         f"to score windows against their parent peptide.")
     lengths = sorted({int(x) for x in p.get("lengths", [9 if cls == 1 else 15])})
     lo, hi = (8, 14) if cls == 1 else (11, 25)
     lengths = [x for x in lengths if lo <= x <= hi]
@@ -109,7 +112,7 @@ def run(params, job):
     if peps.empty:
         raise ValueError("No valid peptides in the input.")
     peps = peps.drop_duplicates()
-    seqs = nm.read_sequences(p["text"]) if p["mode"] == "scan" else None
+    seqs = nm.context_sequences(p["text"], p["mode"])
     uniq = peps["Peptide"].drop_duplicates().tolist()
     al = p["alleles"]
     if len(uniq) * max(len(al), 1) > pipeline.MAX_PAIRS:

@@ -812,7 +812,7 @@ const HELP = {
  sim_follow: "How long to simulate. Long-lived plasma cells hold antibody up for months, so a short follow-up misses the durable part of the response.",
  sim_res: "How finely the result is sampled for the plot and the CSV. The integrator is adaptive, so this changes the <b>size of the output</b>, not the accuracy. One step is 8 h internally, as in C-ImmSim.",
  sim_repl: "Tick for a live pathogen or a replicating vaccine: the antigen multiplies in vivo rather than only decaying.",
- mode: "<b>Cut a protein</b>: every window of the sizes you tick is predicted (identical windows are predicted once). <b>Peptides as given</b>: one peptide per line, used exactly. <b>Many peptides, cut each</b>: give any number of peptides and every one is cut into all the sizes you tick that fit inside it, so a 20-mer from the literature becomes its 9-mers, 10-mers and so on; each window keeps the name of the peptide it came from and its offset in it, and a peptide shorter than every chosen size is used whole. In the last two modes NetCTLpan and NetChop are switched off, because cleavage depends on the residues flanking the peptide in its protein and a short input peptide does not carry them.",
+ mode: "<b>Cut a protein</b>: every window of the sizes you tick is predicted (identical windows are predicted once). <b>Peptides as given</b>: one peptide per line, used exactly. <b>Many peptides, cut each</b>: give any number of peptides and every one is cut into all the sizes you tick that fit inside it, so a 20-mer from the literature becomes its 9-mers, 10-mers and so on; each window keeps the name of the peptide it came from and its offset in it, and a peptide shorter than every chosen size is used whole. NetCTLpan and NetChop need to know where a peptide sits in a longer sequence, because cleavage depends on the residues around it. They are therefore switched off for <b>Peptides as given</b>, whose peptides carry no position, but they <b>do</b> run for <b>Many peptides, cut each</b>, where every window is scored against the parent peptide it was cut from. The flanks there are short, so each window is reported with how many real residues it had on either side (<code>Flank_N</code>, <code>Flank_C</code>) and whether the bond NetChop scores had anything downstream of it at all (<code>Cterm_Context</code>: full, partial, or none). A window flush with its parent's end scores against the network's padding rather than a sequence, so treat &quot;none&quot; as missing rather than low.",
  arms: "<b>MHC class I</b> peptides are shown to CD8 (killer) T cells, <b>class II</b> peptides to CD4 (helper) T cells. Both are on by default; where a class I and a class II candidate overlap, the region is labelled <b>CTL+HTL</b>.",
  sizes1: "Peptide lengths cut from the protein. All lengths the models accept are ticked: 8-14 for class I (most epitopes are 9-10). Fewer sizes = faster.",
  sizes2: "Window lengths for class II. 11-25 are ticked; the binding core is 9 aa, longer windows add flanks. Fewer sizes = faster.",
@@ -864,7 +864,7 @@ const HELP = {
  m_mhcflurry: "<b>MHCflurry 2</b>: affinity, antigen processing and presentation, with the protein context around each peptide.",
  m_prime: "<b>PRIME 2.1</b>: MixMHCpred binding combined with T-cell recognition features; predicts immunogenicity.",
  m_iedb_imm: "<b>IEDB class I immunogenicity</b> (Calis 2013): a baseline score from amino-acid properties. Built in, nothing to install.",
- m_netctlpan: "<b>NetCTLpan 1.1</b>: proteasomal cleavage, TAP transport and MHC binding combined; 8-11-mers only; needs the protein.",
+ m_netctlpan: "<b>NetCTLpan 1.1</b>: proteasomal cleavage, TAP transport and MHC binding combined; 8-11-mers only; needs each peptide's position in a longer sequence (a protein, or the parent peptide in &quot;cut each&quot; mode).",
  m_netchop: "<b>NetChop 3.1</b>: probability that the proteasome cuts at the peptide's C-terminus; needs the protein.",
  m_bigmhc_el: "<b>BigMHC EL</b>: deep-learning presentation score (0-1). Slow: it runs only on pairs that passed the fast tools.",
  m_bigmhc_im: "<b>BigMHC IM</b>: deep-learning immunogenicity score (0-1). Slow: runs only on pairs already called binders.",
@@ -1034,7 +1034,9 @@ $("title").oninput = () => {};
 /* mode: loose peptides have no protein context */
 const AUTOOFF = {}, NOTREADY = {};
 function applyModeRules(){
-  const m = mode(), pep = m != "scan";              // neither loose peptides nor fragments carry protein context
+  // Only peptides-as-given lack a position: a window cut from a parent peptide carries its
+  // neighbours, and each window keeps the parent's name and its offset, which is what these tools index by.
+  const m = mode(), pep = m == "peptides";
   document.querySelectorAll("input[data-prot]").forEach(box => {
     if (pep) { if (box.checked) AUTOOFF[box.id] = true; box.checked = false; box.disabled = true; }
     else if (!NOTREADY[box.dataset.health]) { box.disabled = false; if (AUTOOFF[box.id]) { box.checked = true; AUTOOFF[box.id] = false; } }
@@ -1487,7 +1489,7 @@ function singleModelChanged(){
   $("s_optiedb").style.display = m == "iedb_imm" ? "" : "none"; $("s_optnii").style.display = m == "netmhciipan" ? "" : "none";
   const blocked = needsProt && pep;
   const bad = SM[m][4].filter(h => NOTREADY[h]);
-  $("s_nr").innerHTML = blocked ? `${label} needs the protein: choose "Cut a protein / FASTA into fragments".` : bad.length ? "Not ready: " + bad.map(h => `${h} (${esc(NOTREADY[h])})`).join(", ") + ". See Settings." : "";
+  $("s_nr").innerHTML = blocked ? `${label} needs to know where each peptide sits in a longer sequence. Choose "Cut a protein / FASTA into fragments", or "Many peptides, cut each" to score windows against their parent peptide.` : bad.length ? "Not ready: " + bad.map(h => `${h} (${esc(NOTREADY[h])})`).join(", ") + ". See Settings." : "";
   $("s_run").disabled = blocked || bad.length > 0;
   queueSinglePreview();
 }
