@@ -14,9 +14,10 @@ middle is not evidence.
     01_input        the peptides as read, after cleaning
     02_epitopes     every window scored, for every allele
     03_tolerance    how closely each window matches the host proteome
-    04_selection    what was chosen for the construct, and what was rejected
-    05_construct    the sequence, its parts, properties, junctions, coverage
-    06_simulation   the time course and its summary        (unless --no-sim)
+    04_screening    toxicity and allergenicity screens, and what they flagged
+    05_selection    what was chosen for the construct, and what was rejected
+    06_construct    the sequence, its parts, properties, junctions, coverage
+    07_simulation   the time course and its summary        (unless --no-sim)
     manifest.json   inputs, versions, counts, and the limits that apply
     all_stages.zip  all of the above
 
@@ -33,11 +34,13 @@ import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIM = os.path.join(HERE, "immune_sim")
-for _p in (SIM, HERE):
+SCREEN = os.path.join(HERE, "Screening_scripts")
+for _p in (SIM, SCREEN, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import construct                                            # noqa: E402
+import screen_runner as sr                                 # noqa: E402
 from MHC1.BA_EL_scripts import netmhcpan_app as nm          # noqa: E402
 
 # What a reader of these outputs has to know. Measured in this repository, recorded in
@@ -66,6 +69,12 @@ LIMITS = {
         "Properties and the design checklist are sequence arithmetic, not predictions. The "
         "junction peptides are real: joining epitopes invents sequence that was in no input, "
         "and those windows are scored here like any other.",
+    "screening":
+        "Toxicity and allergenicity are ML predictors (ToxinPred3, AlgPred2) plus a FAO/WHO "
+        "sequence-homology check, not assays. A clear flag is a reason to drop a candidate; a "
+        "clean pass is not a safety guarantee, and the models over-call on short, "
+        "low-complexity sequence. When the screening environment is absent nothing is dropped "
+        "on these grounds and the manifest says so, the same way it does for self-tolerance.",
 }
 
 
@@ -203,14 +212,123 @@ def tolerance(binders, out, log):
     return table, applied, note
 
 
-def select(table, out, log, top_ctl, top_htl, drop_self):
+# reasons, in the words used on disk and in the manifest, keyed by the screen's column
+_FLAG_REASON = {"Toxicity": "toxic", "Allergenicity": "allergenic (model)",
+                "Allergen_Homology": "allergenic (sequence homology)",
+                "Neurotoxicity": "neurotoxic", "Haemolysis": "haemolytic"}
+
+
+def screen_candidates(table, out, log, top_ctl, top_htl, screen_pool, tools, do_screen):
+    """Scan the leading non-self binders for toxicity and allergenicity.
+
+    A designed epitope that is itself toxic or allergenic cannot go into a construct, so this
+    runs the Raghava-lab safety screens (ToxinPred3 for toxicity, AlgPred2 and a FAO/WHO
+    sequence-homology check for allergenicity) over the candidate epitopes and marks the ones
+    to drop. IFN-gamma induction is recorded too, as a reason to KEEP an HTL epitope, never to
+    drop it.
+
+    Only a bounded pool of the strongest binders per class is screened: the external tools are
+    slow, and a window that will never be near selection does not need a safety call. The pool
+    is deliberately wider than the construct needs, so dropping a flagged candidate still
+    leaves clean sequence behind to fill it.
+
+    Like the host-self filter, this is recorded as applied or not applied rather than assumed:
+    if the screening environment is absent, nothing is dropped and the manifest says so.
+
+    Returns (adverse, benefits, applied, note, n_screened):
+      adverse   {peptide: [column, ...]} - toxic / allergenic, to be dropped
+      benefits  {peptide: [column, ...]} - e.g. IFN-gamma inducers, recorded not dropped
+    """
+    from common import config
+    d = out.stage("screening")
+
+    t = table.copy()
+    if "host_self" in t.columns:                             # no point screening what tolerance drops
+        t = t[~t.host_self.isin(["identical", "near"])]
+
+    # the pool to screen: the strongest binders per class, with headroom for backfill
+    peps = set()
+    for mclass, n in (("I", top_ctl), ("II", top_htl)):
+        sub = t[t.mhc_class == mclass]
+        if sub.empty:
+            continue
+        best = (sub.groupby("peptide")["pred_IC50_nM"].min()
+                   .reset_index().sort_values("pred_IC50_nM"))
+        k = screen_pool if screen_pool and screen_pool > 0 else max(n * 4 + 10, n)
+        peps.update(best.head(k).peptide)
+    peptides = sorted(peps)
+
+    cfg = config.model("screen")
+    avail = sr.available(cfg)
+    tools = [x for x in tools if x in sr.TOOLS]
+    runnable = [x for x in tools if avail.get(x, (False, ""))[0]]
+    can_run = bool(do_screen and peptides and cfg.get("python") and runnable)
+
+    adverse, benefits, notes = {}, {}, []
+    if not do_screen:
+        scr, applied, note = pd.DataFrame({"Peptide": peptides}), False, "screening skipped (--no-screen)"
+    elif not peptides:
+        scr, applied, note = pd.DataFrame(columns=["Peptide"]), False, "no binders to screen"
+    elif not cfg.get("python"):
+        scr, applied = pd.DataFrame({"Peptide": peptides}), False
+        note = "no screening environment found; nothing dropped for toxicity or allergenicity. " + sr.HINT
+    elif not runnable:
+        scr, applied = pd.DataFrame({"Peptide": peptides}), False
+        note = "none of the requested screens are installed; nothing dropped. " + sr.HINT
+    else:
+        scr, notes = sr.screen(peptides, cfg, tools=tools)
+        adverse, benefits = sr.flags(scr), sr.benefits(scr)
+        applied, note = True, "toxicity and allergenicity screens applied"
+
+    _csv(scr, os.path.join(d, "screened.csv"))
+    _json({"applied": applied, "note": note,
+           "tools_requested": tools,
+           "tools_available": {k: avail.get(k, (False, ""))[0] for k in tools},
+           "notes": notes,
+           "flagged": {p: [_FLAG_REASON.get(r, r) for r in why] for p, why in adverse.items()},
+           "benefits": benefits,
+           "counts": {"screened": len(peptides), "flagged": len(adverse),
+                      "clean": len(peptides) - len(adverse)}},
+          os.path.join(d, "screening.json"))
+    log(f"04 screening: {len(peptides)} candidate(s) screened, {len(adverse)} flagged "
+        f"({'applied' if applied else 'NOT APPLIED - ' + note})")
+    return adverse, benefits, applied, note, len(peptides)
+
+
+def _write_survivor_fasta(sel, path):
+    """The clean epitope list, toxic and allergens already removed, as proper FASTA.
+
+    This is the export a reader asks for: the exact sequences that go into the construct, one
+    record each, CTL before HTL, with the parent, the binding strength and the allele count on
+    the header so the record is traceable without the rest of the run.
+    """
+    recs, i = [], 0
+    for kind in ("CTL", "HTL", "BCELL"):
+        s = sel[sel.kind == kind].sort_values("pred_IC50_nM")
+        for r in s.itertuples():
+            i += 1
+            alleles = list(r.alleles) if isinstance(r.alleles, (list, tuple)) else []
+            ic50 = f"{float(r.pred_IC50_nM):.1f}nM" if pd.notna(r.pred_IC50_nM) else "NA"
+            name = f"{kind}_{i}|parent={r.parent}|IC50={ic50}|n_alleles={len(alleles)}"
+            recs.append((name, r.peptide))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(construct.to_fasta(recs))
+    return len(recs)
+
+
+def select(table, out, log, top_ctl, top_htl, drop_self, adverse=None, drop_flagged=True):
     """Pick what goes into the construct, and record what did not and why."""
     d = out.stage("selection")
+    adverse = adverse or {}
     t = table.copy()
     t["rejected_because"] = ""
     if drop_self and "host_self" in t.columns:
         t.loc[t.host_self == "identical", "rejected_because"] = "identical to the host proteome"
         t.loc[t.host_self == "near", "rejected_because"] = "within one residue of the host proteome"
+    if drop_flagged and adverse:
+        for pep, why in adverse.items():
+            label = "flagged: " + ", ".join(_FLAG_REASON.get(r, r) for r in why)
+            t.loc[(t.peptide == pep) & (t.rejected_because == ""), "rejected_because"] = label
     keep = t[t.rejected_because == ""]
 
     chosen = {}
@@ -229,11 +347,14 @@ def select(table, out, log, top_ctl, top_htl, drop_self):
         chosen[kind] = best
     sel = pd.concat(chosen.values(), ignore_index=True) if chosen else pd.DataFrame()
     _csv(sel, os.path.join(d, "selected.csv"))
+    n_fasta = _write_survivor_fasta(sel, os.path.join(d, "survivors.fasta")) if not sel.empty else 0
     rej = t[t.rejected_because != ""]
     if len(rej):
         _csv(rej, os.path.join(d, "rejected.csv"))
-    log(f"04 selection: {int((sel.kind == 'CTL').sum())} CTL, {int((sel.kind == 'HTL').sum())} HTL, "
-        f"{len(rej)} rejected on tolerance")
+    n_self = int(rej.rejected_because.str.contains("host proteome").sum()) if len(rej) else 0
+    n_flag = int(rej.rejected_because.str.startswith("flagged").sum()) if len(rej) else 0
+    log(f"05 selection: {int((sel.kind == 'CTL').sum())} CTL, {int((sel.kind == 'HTL').sum())} HTL "
+        f"into survivors.fasta ({n_fasta} records); rejected {n_self} on tolerance, {n_flag} on screening")
     return sel
 
 
@@ -269,7 +390,7 @@ def build_construct(sel, out, log, label, adjuvant, ctag, linkers, optimise):
            "coverage": cov, "population": (pop.label if pop else None),
            "population_note": popmsg, "warnings": w1 + w2},
           os.path.join(d, "construct.json"))
-    log(f"05 construct{'' if label is None else ' ' + label}: {len(seq)} aa, "
+    log(f"06 construct{'' if label is None else ' ' + label}: {len(seq)} aa, "
         f"{len(ctl_order)} CTL + {len(htl_order)} HTL, {len(junc)} junction windows")
     return seq, props
 
@@ -295,7 +416,7 @@ def simulate(seq, out, log, label, days, platform, dose_ug, alleles):
         _csv(ts, os.path.join(d, "timeseries.csv"))
     _json({k: v for k, v in res.items() if k not in ("series", "timeseries", "day")},
           os.path.join(d, "simulation.json"))
-    log(f"06 simulation{'' if label is None else ' ' + label}: done ({days} days)")
+    log(f"07 simulation{'' if label is None else ' ' + label}: done ({days} days)")
     return res
 
 
@@ -307,10 +428,15 @@ def run(args, log=print):
     lengths_i = [int(x) for x in args.lengths_i.split(",")]
     lengths_ii = [int(x) for x in args.lengths_ii.split(",")]
 
+    screen_tools = [t.strip() for t in (args.screen_tools or "").split(",") if t.strip()]
+
     peps = read_input(text, out, log)
     allep, binders = score_epitopes(peps, alleles, out, log, lengths_i, lengths_ii)
     table, tol_applied, tol_note = tolerance(binders, out, log)
-    sel = select(table, out, log, args.top_ctl, args.top_htl, not args.keep_self)
+    adverse, benefits, scr_applied, scr_note, scr_n = screen_candidates(
+        table, out, log, args.top_ctl, args.top_htl, args.screen_pool, screen_tools, not args.no_screen)
+    sel = select(table, out, log, args.top_ctl, args.top_htl, not args.keep_self,
+                 adverse, not args.keep_flagged)
 
     built = []
     if args.separate:
@@ -344,6 +470,12 @@ def run(args, log=print):
         "tolerance": {"applied": tol_applied, "note": tol_note,
                       "effect": ("self and near-self binders were dropped" if tol_applied and not args.keep_self
                                  else "NOT APPLIED: no binder was checked against the host proteome")},
+        "screening": {"applied": scr_applied, "note": scr_note, "tools": screen_tools,
+                      "candidates_screened": scr_n, "flagged": len(adverse),
+                      "benefits": benefits,
+                      "effect": ("toxic and allergenic candidates were dropped" if scr_applied and not args.keep_flagged
+                                 else "recorded only (--keep-flagged): flagged candidates were NOT dropped" if scr_applied
+                                 else "NOT APPLIED: no candidate was screened for toxicity or allergenicity")},
         "constructs": built,
         "simulation": (not args.no_sim),
         "stages": out.stages,
@@ -354,6 +486,9 @@ def run(args, log=print):
     log(f"manifest + zip: {z}")
     if not tol_applied:
         log("WARNING: the host proteome was not available, so nothing was filtered for self-identity.")
+    if not scr_applied and not args.no_screen:
+        log("WARNING: the screening environment was not available, so nothing was filtered for "
+            "toxicity or allergenicity. " + sr.HINT)
     log("NOTE: class II (HTL) selection rests on a model that scores near chance; see LIMITS in the manifest.")
     return manifest
 
@@ -374,6 +509,14 @@ def main(argv=None):
     ap.add_argument("--separate", action="store_true", help="one construct per input peptide instead of one combined")
     ap.add_argument("--keep-self", dest="keep_self", action="store_true",
                     help="do not drop binders matching the host proteome (records them instead)")
+    ap.add_argument("--no-screen", dest="no_screen", action="store_true",
+                    help="skip the toxicity/allergenicity screens entirely")
+    ap.add_argument("--keep-flagged", dest="keep_flagged", action="store_true",
+                    help="do not drop toxic/allergenic candidates (records the flags instead)")
+    ap.add_argument("--screen-tools", dest="screen_tools", default="toxinpred3,algpred2,ifnepitope2",
+                    help="comma-separated screens to run (default toxinpred3,algpred2,ifnepitope2)")
+    ap.add_argument("--screen-pool", dest="screen_pool", type=int, default=0,
+                    help="how many of the strongest binders per class to screen; 0 = auto (top-N x4 + 10)")
     ap.add_argument("--no-optimise", dest="no_optimise", action="store_true", help="keep CTL order as given")
     ap.add_argument("--no-sim", dest="no_sim", action="store_true", help="stop after the construct")
     ap.add_argument("--days", type=float, default=240)
