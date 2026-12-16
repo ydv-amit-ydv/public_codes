@@ -1,9 +1,10 @@
-"""One form, both T-cell arms: class I (CTL) and class II (HTL) on the same protein(s), then the regions where they meet.
+"""One form, every arm: class I (CTL), class II (HTL) and B-cell on the same protein(s), then the regions where they meet.
 
-Each class runs its own pipeline (alleles, fragment sizes, models) in the same job; the protein is read once and the
-windows of every size are cut once per class and de-duplicated before any model sees them. Afterwards the candidate
-peptides of the two classes are grouped into labelled regions (CTL+HTL, CTL only, HTL only), and a single HTML page,
-per-model CSVs and a zip of everything are written.
+Each arm runs its own pipeline in the same job; the protein is read once and the windows of every size are cut once per
+class and de-duplicated before any model sees them. The B-cell arm has no alleles and no windows -- it scores residues
+(see `pipeline_b`) -- but presents the same interface, so everything below is written over `MODULE` rather than over
+"class I and class II". Afterwards the candidate peptides of every arm are grouped into labelled regions (CTL+HTL+B,
+CTL+HTL, CTL only, B only, ...), and a single HTML page, per-model CSVs and a zip of everything are written.
 """
 import json
 import os
@@ -17,21 +18,31 @@ import report
 from common import checkpoints, runs, timing
 import html_report
 import pipeline
+import pipeline_b
 import pipeline_ii
 import regions as regions_mod
 from common import config, population
 from common.jobview import JobView
 import netmhcpan_app as nm
 
-MODULE = {1: pipeline, 2: pipeline_ii}
+MODULE = {1: pipeline, 2: pipeline_ii, 3: pipeline_b}
+ARMS = tuple(sorted(MODULE))
 SHARED = ("text", "mode", "preset", "rules", "title")
+
+#: Per arm: the label on the progress bar, the name in log lines and warnings, and the
+#: folder it gets inside the output zip. One table instead of `"I" if c == 1 else "II"`
+#: in eight places, which is what made a third arm awkward to add.
+ARM_LABEL = {1: "MHC I (CTL)", 2: "MHC II (HTL)", 3: "B-cell (linear)"}
+ARM_NAME = {1: "MHC class I", 2: "MHC class II", 3: "the B-cell arm"}
+ARM_DIR = {1: "classI", 2: "classII", 3: "bcell"}
+T_ARMS = (1, 2)                     # the arms that are allele-based, and so have pair tables and rerank
 
 
 def split(params):
-    """-> {1: params for class I or None, 2: ... }. Accepts {"c1": {...}, "c2": {...}, shared fields} (flat single-class
-    params are still understood by the old endpoints)."""
+    """-> {1: params for class I or None, 2: ..., 3: the B-cell arm}. Accepts {"c1": {...}, "c2": {...}, "c3": {...},
+    shared fields} (flat single-class params are still understood by the old endpoints)."""
     out = {}
-    for c in (1, 2):
+    for c in ARMS:
         sub = params.get(f"c{c}")
         if not sub or sub.get("enabled") is False:
             out[c] = None
@@ -48,7 +59,7 @@ def split(params):
 def normalise(params):
     parts = split(params)
     if not any(parts.values()):
-        raise ValueError("Switch on MHC class I, class II, or both.")
+        raise ValueError("Switch on at least one arm: MHC class I, MHC class II or B-cell.")
     return {c: (MODULE[c].normalise(p) if p else None) for c, p in parts.items()}, parts
 
 
@@ -75,8 +86,8 @@ def _seqs(text, mode):
 def run(params, job):
     t0 = time.time()
     norm, parts = normalise(params)
-    classes = [c for c in (1, 2) if norm[c]]
-    views = {c: JobView(job, f"c{c}", "MHC I (CTL)" if c == 1 else "MHC II (HTL)") for c in classes}
+    classes = [c for c in ARMS if norm[c]]
+    views = {c: JobView(job, f"c{c}", ARM_LABEL[c]) for c in classes}
     seqs = _seqs(parts[classes[0]].get("text", ""), parts[classes[0]].get("mode", "scan"))
 
     # every stage of both classes is on the bar from the start, weighted by the seconds it should take, so the bar and the time left are honest
@@ -91,22 +102,32 @@ def run(params, job):
     for c in classes:
         fp = checkpoints.fingerprint({**norm[c], "preset": norm[c].get("preset"), "rules": norm[c].get("rules")}, c, runs.ENGINE_VERSION, popfile)
         hit = checkpoints.load(fp, job.id) if params.get("reuse", True) else None
-        tag = "I" if c == 1 else "II"
+        name = ARM_NAME[c]
         if hit:
             views[c].result, src, age = hit
-            job.log(f"MHC class {tag}: reused the finished result of run {src} ({age / 60:.0f} min ago): same protein, alleles, models and strategy")
+            job.log(f"{name}: reused the finished result of run {src} ({age / 60:.0f} min ago): same protein, alleles, models and strategy")
             for st in plans[c]:
                 views[c].finish_stage(st["name"], f"reused from run {src}")
             continue
-        job.log(f"--- MHC class {tag} ---")
+        job.log(f"--- {name} ---")
         MODULE[c].run(parts[c], views[c])
         bad = views[c].result["summary"].get("failed_models")
         if bad:
-            job.log(f"MHC class {tag} finished without {', '.join(bad)} (failed): not saved for reuse, so a rerun tries those models again")
+            job.log(f"{name} finished without {', '.join(bad)} (failed): not saved for reuse, so a rerun tries those models again")
         else:
             checkpoints.save(fp, job.id, c, views[c].result)       # kept now, so a later failure or Cancel does not lose this class
-            job.log(f"MHC class {tag} finished and saved; it will be reused if you run this again")
+            job.log(f"{name} finished and saved; it will be reused if you run this again")
     _finalize(job, params, classes, {c: views[c].result for c in classes}, seqs, t0, parts[classes[0]].get("preset", "balanced"))
+
+
+def _arm_info(c, inp):
+    """One clause describing what an arm ran with, for the report's header line."""
+    if c not in T_ARMS:
+        return (f"B-cell (linear): {inp.get('residues', 0):,} residues over "
+                f"{len(inp.get('proteins') or [])} protein(s), scales {', '.join(inp.get('models') or [])}")
+    return (f"class {'I' if c == 1 else 'II'}: {len(inp['alleles'])} alleles, fragment sizes "
+            f"{', '.join(map(str, inp.get('lengths') or [])) or 'as given'}, models "
+            f"{', '.join(inp['models'])}")
 
 
 def _finalize(job, params, classes, class_results, seqs, t0, strategy):
@@ -120,7 +141,7 @@ def _finalize(job, params, classes, class_results, seqs, t0, strategy):
                       "details": json.load(open(r["details_json"]))}
     rules = results[classes[0]]["consensus"]["rules"]
     reg = regions_mod.build(results.get(1, {}).get("peptides"), results.get(2, {}).get("peptides"), seqs,
-                            float(rules.get("overlap_fraction", 0.7)))
+                            float(rules.get("overlap_fraction", 0.7)), pepb=results.get(3, {}).get("peptides"))
     for c in classes:
         lab = regions_mod.label_peptides(results[c]["peptides"], reg, c)
         results[c]["peptides"] = lab
@@ -135,10 +156,7 @@ def _finalize(job, params, classes, class_results, seqs, t0, strategy):
 
     warns = list(dict.fromkeys(w for c in classes for w in results[c]["result"]["summary"]["warnings"]))
     pop, _ = population.load(config.load().get("population"), config.search_root())
-    info_text = "; ".join(
-        f"class {'I' if c == 1 else 'II'}: {len(results[c]['details']['input']['alleles'])} alleles, fragment sizes "
-        f"{', '.join(map(str, results[c]['details']['input'].get('lengths') or [])) or 'as given'}, models "
-        f"{', '.join(results[c]['details']['input']['models'])}" for c in classes)
+    info_text = "; ".join(_arm_info(c, results[c]["details"]["input"]) for c in classes)
     html = html_report.build({"title": params.get("title") or "Epitope prediction report", "job": job.id, "strategy": strategy,
                               "engine": runs.BUILD["id"],
                               "regions": reg, "classes": results, "seqs": seqs, "warnings": warns, "rules": rules, "info_text": info_text,
@@ -153,38 +171,48 @@ def _finalize(job, params, classes, class_results, seqs, t0, strategy):
         z.write(paths["report_html"], "report.html")
         z.write(paths["regions_csv"], "regions.csv")
         for c in classes:
-            r, tag = results[c]["result"], f"class{'I' * c if c < 3 else ''}"
+            r, tag = results[c]["result"], ARM_DIR[c]
             for key, name in (("master_csv", "master"), ("peptides_csv", "peptides"), ("candidates_csv", "candidates"), ("panel_csv", "panel"), ("details_json", "run_details")):
                 z.write(r[key], f"{tag}/{name}.{'json' if key.endswith('json') else 'csv'}")
         for arc, path in permodel:
             z.write(path, arc)
 
-    n_dual = int((reg["Type"] == "CTL+HTL").sum()) if len(reg) else 0
-    job.finish_stage("regions", f"{len(reg)} regions, {n_dual} CTL+HTL")
+    n_dual = int((reg["Arms_Present"] > 1).sum()) if len(reg) else 0
+    n_all = int((reg["Arms_Present"] >= len(classes)).sum()) if len(reg) and len(classes) > 1 else 0
+    job.finish_stage("regions", f"{len(reg)} regions, {n_dual} reached by more than one arm"
+                     + (f" ({n_all} by all {len(classes)})" if len(classes) > 2 else ""))
     s = {"peptides": sum(results[c]["result"]["summary"]["peptides"] for c in classes),
          "pairs": sum(results[c]["result"]["summary"]["pairs"] for c in classes), "regions": int(len(reg)), "regions_dual": n_dual,
+         "regions_all_arms": n_all, "arms": list(classes),
          "seconds": round(time.time() - t0, 1), "warnings": warns, "chained": any(results[c]["result"]["summary"]["chained"] for c in classes),
          "pairs_passed": 0, "peptides_passed": 0}
     job.result = {"dual": True, "classes": {str(c): results[c]["result"] for c in classes}, **paths, "summary": s,
                   "consensus": {str(c): results[c]["consensus"] for c in classes}, "permodel": models_by_key}
-    job.log(f"done in {s['seconds']}s: {len(reg)} regions ({n_dual} CTL+HTL)")
+    job.log(f"done in {s['seconds']}s: {len(reg)} regions ({n_dual} multi-arm)")
 
 
 def _per_model(results, jobdir, jid):
-    """One CSV per tool: peptide x allele rows with only that tool's columns (and the vote)."""
+    """One CSV per tool: for the T arms peptide x allele rows, for the B arm residue rows,
+    in both cases carrying only that tool's own columns and its vote."""
     out = []
     for c, d in results.items():
         master = pd.read_csv(d["result"]["master_csv"], low_memory=False)
         for t in d["consensus"]["tools"]:
             if t["col"] not in master:
                 continue
-            cols = [k for k in ["Protein", "Start", "Peptide", "Length", "Allele"] if k in master]
-            extra = [k for k in master.columns if k.startswith(t["col"].split("_")[0] + "_") and k not in cols and not k.startswith(("Vote_", "TopPct_"))]
-            keep = cols + list(dict.fromkeys([t["col"]] + extra)) + [k for k in (f"Vote_{t['key']}", f"TopPct_{t['key']}") if k in master]
-            df = master[keep].dropna(subset=[t["col"]])
+            if c not in T_ARMS:
+                # the B arm's master is the residue table: one row per residue, and every
+                # scale column starts "B_", so the T arms' prefix match would take them all
+                cols = [k for k in ("Protein", "Position", "Residue") if k in master]
+                keep = cols + [t["col"]] + [k for k in (f"Thr_{t['key']}", f"Vote_{t['key']}") if k in master]
+            else:
+                cols = [k for k in ["Protein", "Start", "Peptide", "Length", "Allele"] if k in master]
+                extra = [k for k in master.columns if k.startswith(t["col"].split("_")[0] + "_") and k not in cols and not k.startswith(("Vote_", "TopPct_"))]
+                keep = cols + list(dict.fromkeys([t["col"]] + extra)) + [k for k in (f"Vote_{t['key']}", f"TopPct_{t['key']}") if k in master]
+            df = master[list(dict.fromkeys(keep))].dropna(subset=[t["col"]])
             path = os.path.join(jobdir, f"{jid}_c{c}_{t['key']}.csv")
             df.to_csv(path, index=False)
-            out.append((f"per_model/class{'I' * c}_{t['label']}.csv", path))
+            out.append((f"per_model/{ARM_DIR[c]}_{t['label']}.csv", path))
     return out
 
 
@@ -206,6 +234,23 @@ def rerank(src_job, params, job):
     out, warns = {}, []
     for c in classes:
         r0 = src["classes"][str(c)]
+        if c not in T_ARMS:
+            # The B arm keeps no pair table because it has none: its predictors are
+            # arithmetic over the sequence, so re-ranking it is just running it again,
+            # which costs milliseconds. Doing that keeps a re-ranked run from quietly
+            # losing an arm the original run had.
+            view = JobView(job, f"c{c}", ARM_LABEL[c])
+            details0 = json.load(open(r0["details_json"]))
+            pipeline_b.run({**(params.get(f"c{c}") or {}),
+                            "text": pop_job_text, "mode": params.get("mode", "scan"),
+                            "preset": params.get("preset", "balanced"),
+                            "rules": params.get("rules") or {},
+                            "models": {k.lower(): True for k in details0["input"]["models"]}}, view)
+            res = view.result
+            res["summary"] = {**res["summary"], "seconds": round(time.time() - t0, 1)}
+            out[c] = res
+            job.update("rank", done=len(out), msg=f"{len(out)}/{len(classes)} arms")
+            continue
         if not r0.get("base_pkl") or not os.path.exists(r0["base_pkl"]):
             raise ValueError("This run was made before re-ranking existed: its pair table was not kept. Run it again once.")
         base = pd.read_pickle(r0["base_pkl"])

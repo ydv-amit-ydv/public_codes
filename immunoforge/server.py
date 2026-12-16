@@ -27,7 +27,7 @@ import netmhcpan_app, bigmhc_app, bigmhc_runner as bm       # noqa: E402
 import mixmhcpred_runner as mx, prime_runner as pr           # noqa: E402
 import mhcflurry_runner as mf, iedb_processing as ip         # noqa: E402
 import consensus, funnel, models as model_registry
-import pipeline, pipeline_ii, pipeline_dual, pipeline_single                                  # noqa: E402
+import pipeline, pipeline_b, pipeline_ii, pipeline_dual, pipeline_single                                  # noqa: E402
 import comparative, comparative_run                                                          # noqa: E402
 import construct                                                                             # noqa: E402
 import mixmhc2pred_runner as mx2, netmhciipan_runner as nn2, cd4episcore_runner as cd4   # noqa: E402
@@ -428,6 +428,8 @@ def _needed_models(params):
         for c, p in pipeline_dual.split(params).items():
             out += _needed_models(p) if p else []
         return list(dict.fromkeys(out))
+    if int(params.get("mhc_class", 1)) == pipeline_b.MHC_CLASS:
+        return []                 # the B-cell arm's scales ship with the engine: nothing to install
     m = params.get("models") or {}
     fun = params.get("funnel") or {}
     if fun.get("mode") == "manual":
@@ -449,7 +451,8 @@ def _needed_models(params):
 
 
 def _is_dual(params):
-    return "c1" in params or "c2" in params
+    """True for any multi-arm form, including one that switched every T-cell arm off."""
+    return any(f"c{c}" in params for c in pipeline_dual.ARMS)
 
 
 def _pipe(params):
@@ -961,8 +964,13 @@ def api_host_check():
 
 
 def _host_error(params):
-    """Validates the rules; a run that must drop host-like peptides cannot start without the proteome (flag mode only warns)."""
-    classes = (1, 2) if _is_dual(params) else (int(params.get("mhc_class", 1)),)
+    """Validates the rules; a run that must drop host-like peptides cannot start without the proteome (flag mode only warns).
+
+    Only the T-cell arms: the host check compares MHC-bound 9-mer cores, and a linear
+    B-cell epitope has no core, so the B arm has no host_mode rule to validate yet
+    (DESIGN_BCELL.md section 8.3)."""
+    classes = pipeline_dual.T_ARMS if _is_dual(params) else (int(params.get("mhc_class", 1)),)
+    classes = tuple(c for c in classes if c in pipeline_dual.T_ARMS)
     for c in classes:
         sub = (params.get(f"c{c}") if _is_dual(params) else params) or params
         r = consensus.resolve_rules(c, sub.get("preset") or params.get("preset") or "balanced", sub.get("rules") or params.get("rules"))

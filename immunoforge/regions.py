@@ -1,36 +1,89 @@
-"""Epitope regions: candidate peptides of both classes grouped by where they sit in the protein.
+"""Epitope regions: candidate peptides of every arm grouped by where they sit in the protein.
 
-A CTL (class I) peptide and an HTL (class II) peptide that overlap are one region, labelled CTL+HTL; those are the
-usual first choice for a vaccine (one stretch of sequence that both T-cell arms can recognise). The grouping is anchored
-on the best peptide of each region, as the overlap collapse in consensus.py: a region cannot creep along the protein.
+A CTL (class I) peptide, an HTL (class II) peptide and a linear B-cell epitope that overlap are one region. One stretch
+of sequence that both T-cell arms recognise and that antibody can reach is the strongest thing a region can be, so
+regions are ranked by **which arms are present first**, and by score only within a tier. The grouping is anchored on
+the best peptide of each region, as the overlap collapse in consensus.py: a region cannot creep along the protein.
+
+Why arms first, and not one combined score
+------------------------------------------
+Each arm's `Priority_Score` runs 0-100, but they are not the same quantity. The T arms build theirs from allele
+coverage, agreement, binding and immunogenicity; the B arm has no alleles, so its score is built from agreement,
+profile strength, surface accessibility and synthesisability. Averaging the three would put a number on a comparison
+that the numbers cannot support. Ranking by arms present says exactly what is known -- this region is reachable by
+more of the immune system than that one -- and leaves the score to break ties inside a tier, which is what it can
+honestly do. See DESIGN_BCELL.md section 5.
 """
 import numpy as np
 import pandas as pd
 
 from common import peptide_props
 
-TYPE_NAMES = {(True, True): "CTL+HTL", (True, False): "CTL only", (False, True): "HTL only"}
-DUAL_BONUS = 10.0          # added to the region score of CTL+HTL regions; documented in the report and the README
+#: arm number -> (short tag used in column names, name used in region labels)
+ARMS = {1: ("CTL", "CTL"), 2: ("HTL", "HTL"), 3: ("B", "B")}
+ARM_ORDER = (1, 2, 3)
+
+#: Added to a region's score per extra arm beyond the first. Kept for the report and
+#: for continuity with earlier runs; the ranking no longer depends on it, because
+#: `Arms_Present` sorts first.
+DUAL_BONUS = 10.0
+
+
+def type_name(present):
+    """present: {arm: bool} -> the region's label, e.g. 'CTL+HTL+B' or 'B only'."""
+    tags = [ARMS[c][1] for c in ARM_ORDER if present.get(c)]
+    if not tags:
+        return ""
+    return "+".join(tags) if len(tags) > 1 else f"{tags[0]} only"
+
+
+#: Every label this module can produce, best first. Useful to callers that want a
+#: fixed category order (the report's region map, a group-by in a notebook).
+TYPE_ORDER = ("CTL+HTL+B", "CTL+HTL", "CTL+B", "HTL+B", "CTL only", "HTL only", "B only")
 
 
 def _items(pep, cls):
     if pep is None or pep.empty:
         return pd.DataFrame()
+    if "Candidate" not in pep.columns:
+        return pd.DataFrame()
     d = pep[pep["Candidate"].astype(bool)].copy()
     d["Class"] = cls
+    # the two columns that have no meaning on every arm: a B-cell epitope has no allele
+    # and therefore no population coverage. Filled here so the grouping below never
+    # has to ask which arm a row came from.
+    if "Coverage_Candidate" not in d:
+        d["Coverage_Candidate"] = np.nan
+    if "Best_Allele" not in d:
+        d["Best_Allele"] = ""
     return d
 
 
-def build(pep1, pep2, seqs, overlap=0.7):
-    """pep1 / pep2: peptide tables from consensus (or None). seqs: {protein: sequence}. -> regions DataFrame."""
-    parts = [x for x in (_items(pep1, 1), _items(pep2, 2)) if not x.empty]
-    cols = ["Region_Rank", "Region_ID", "Type", "Protein", "Start", "End", "Length", "Sequence", "Region_Score",
-            "CTL_Peptides", "CTL_Best_Peptide", "CTL_Best_Allele", "CTL_Coverage", "CTL_Priority_Score",
-            "HTL_Peptides", "HTL_Best_Peptide", "HTL_Best_Allele", "HTL_Coverage", "HTL_Priority_Score",
-            "In_Panel", "Synthesis_Notes"]
+def _cols():
+    base = ["Region_Rank", "Region_ID", "Type", "Arms_Present", "Protein", "Start", "End", "Length", "Sequence",
+            "Region_Score"]
+    for c in ARM_ORDER:
+        tag = ARMS[c][0]
+        base += [f"{tag}_Peptides", f"{tag}_Best_Peptide", f"{tag}_Best_Allele", f"{tag}_Coverage",
+                 f"{tag}_Priority_Score"]
+    return base + ["In_Panel", "Synthesis_Notes"]
+
+
+def build(pep1, pep2, seqs, overlap=0.7, pepb=None):
+    """pep1 / pep2 / pepb: peptide tables from each arm's consensus (any may be None).
+
+    seqs: {protein: sequence}. -> regions DataFrame.
+
+    `pepb` is last and keyword-friendly so existing two-arm callers keep working unchanged.
+    """
+    tables = {1: pep1, 2: pep2, 3: pepb}
+    cols = _cols()
+    parts = [x for x in (_items(tables[c], c) for c in ARM_ORDER) if not x.empty]
     if not parts:
         return pd.DataFrame(columns=cols)
-    it = pd.concat(parts, ignore_index=True).sort_values("Priority_Score", ascending=False, kind="stable").reset_index(drop=True)
+
+    it = pd.concat(parts, ignore_index=True).sort_values(
+        "Priority_Score", ascending=False, kind="stable").reset_index(drop=True)
     start, end, prot = it["Start"].to_numpy(int), it["End"].to_numpy(int), it["Protein"].to_numpy()
     free = np.ones(len(it), bool)
     groups = []
@@ -50,27 +103,33 @@ def build(pep1, pep2, seqs, overlap=0.7):
         g = it.iloc[idx]
         r = {"Protein": g["Protein"].iloc[0], "Start": int(g["Start"].min()), "End": int(g["End"].max())}
         r["Length"] = r["End"] - r["Start"] + 1
-        has = {c: bool((g["Class"] == c).any()) for c in (1, 2)}
-        r["Type"] = TYPE_NAMES[(has[1], has[2])]
+        present = {c: bool((g["Class"] == c).any()) for c in ARM_ORDER}
+        r["Type"] = type_name(present)
+        r["Arms_Present"] = int(sum(present.values()))
         sc = []
-        for c, tag in ((1, "CTL"), (2, "HTL")):
+        for c in ARM_ORDER:
+            tag = ARMS[c][0]
             gc = g[g["Class"] == c]
             r[f"{tag}_Peptides"] = int(len(gc))
             if gc.empty:
                 continue
             best = gc.iloc[0]
-            r[f"{tag}_Best_Peptide"], r[f"{tag}_Best_Allele"] = best["Peptide"], best.get("Best_Allele", "")
-            r[f"{tag}_Coverage"] = float(gc["Coverage_Candidate"].max())
+            r[f"{tag}_Best_Peptide"] = best["Peptide"]
+            r[f"{tag}_Best_Allele"] = best.get("Best_Allele", "")
+            cov = gc["Coverage_Candidate"].max()
+            r[f"{tag}_Coverage"] = float(cov) if pd.notna(cov) else np.nan
             r[f"{tag}_Priority_Score"] = float(best["Priority_Score"])
             sc.append(float(best["Priority_Score"]))
-        r["Region_Score"] = round(float(np.mean(sc)) + (DUAL_BONUS if len(sc) == 2 else 0.0), 2)
+        r["Region_Score"] = round(float(np.mean(sc)) + DUAL_BONUS * max(0, len(sc) - 1), 2)
         r["In_Panel"] = bool(g["In_Panel"].astype(bool).any()) if "In_Panel" in g else False
         seq = (seqs or {}).get(r["Protein"], "")
         r["Sequence"] = seq[r["Start"] - 1:r["End"]] if seq else ""
         rows.append(r)
+
     out = pd.DataFrame(rows)
-    out["_dual"] = (out["Type"] == "CTL+HTL").astype(int)
-    out = out.sort_values(["_dual", "Region_Score"], ascending=False, kind="stable").drop(columns="_dual").reset_index(drop=True)
+    # arms present first, then score inside the tier: the ranking this module documents
+    out = out.sort_values(["Arms_Present", "Region_Score"], ascending=False,
+                          kind="stable").reset_index(drop=True)
     out.insert(0, "Region_Rank", range(1, len(out) + 1))
     out.insert(1, "Region_ID", [f"R{i:03d}" for i in out["Region_Rank"]])
     seqs_ok = out["Sequence"].str.len().between(5, 60) & ~out["Sequence"].str.contains(r"[^ACDEFGHIKLMNPQRSTVWY]")
@@ -87,7 +146,7 @@ def build(pep1, pep2, seqs, overlap=0.7):
 
 def label_peptides(pep, regions, cls):
     """Adds Region_ID / Region_Type to a peptide table (by overlap with a region of the same protein)."""
-    if pep is None or pep.empty or regions.empty:
+    if pep is None or pep.empty or regions is None or regions.empty:
         return pep
     pep = pep.copy()
     rid, rtype = [""] * len(pep), [""] * len(pep)
