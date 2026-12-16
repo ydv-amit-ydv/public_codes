@@ -37,6 +37,7 @@ import pandas as pd
 
 import bcell_scales as scales
 import consensus
+import bcell_bepipred as bepipred
 import comparative
 from common import hostself
 from common import peptide_props
@@ -72,10 +73,23 @@ STRUCT_TOOLS = [
     for d in STRUCT_SPECS
 ]
 STRUCT_BY_KEY = {d["key"]: d for d in STRUCT_SPECS}
-SEQ_TOOLS = list(TOOLS_B)
-TOOLS_B = TOOLS_B + STRUCT_TOOLS
+#: BepiPred-3.0 is a sequence predictor, so it joins the scales rather than the
+#: structure tools: it reads the same pasted protein and answers their question.
+#: Its vote therefore counts in the sequence sub-arm's agreement, which means a
+#: run with it installed has five voters there and a run without it has four --
+#: and `_need` is computed from how many actually ran, never from how many could
+#: have. The threshold is BepiPred's own CLI default.
+BEPIPRED_SPEC = {"key": "BEPIPRED", "label": "BepiPred-3.0 (ESM-2)",
+                 "column": bepipred.SCORE_COL, "thr_rule": "b_bepipred_min"}
+BEPIPRED_TOOL = consensus.Tool(BEPIPRED_SPEC["key"], BEPIPRED_SPEC["label"],
+                               BEPIPRED_SPEC["column"], GROUP, "score", "high",
+                               False, MHC_CLASS)
+
+SEQ_TOOLS = list(TOOLS_B) + [BEPIPRED_TOOL]
+TOOLS_B = TOOLS_B + [BEPIPRED_TOOL] + STRUCT_TOOLS
 
 SUB_ARM = {s.key: "sequence" for s in scales.SCALES}
+SUB_ARM[BEPIPRED_SPEC["key"]] = "sequence"
 SUB_ARM.update({d["key"]: "structure" for d in STRUCT_SPECS})
 TOOL_BY_KEY = {t.key: t for t in TOOLS_B}
 
@@ -89,7 +103,8 @@ REQUIRE_MODES = ("any", "both", "sequence", "structure")
 RULE_FIELDS = ("b_min_agree", "b_min_length", "b_max_length", "b_trim_to", "b_smooth",
                "collapse", "overlap_fraction", "rank_weights", "b_require_scales",
                "b_struct_min_agree", "b_require", "b_plddt_gate", "b_ellipro_min",
-               "b_discotope_min", "host_mode", "host_near_min", "b_host_min_stretch",
+               "b_discotope_min", "b_bepipred_min",
+               "host_mode", "host_near_min", "b_host_min_stretch",
                "validated_mode", "validated_negative", "validated_bonus")
 
 DEFAULT_WEIGHTS = {"agreement": 0.35, "strength": 0.35, "accessibility": 0.20, "synthesis": 0.10}
@@ -109,6 +124,9 @@ def default_rules(**over):
          # structure sub-arm
          "b_struct_min_agree": "any", "b_require": "any",
          "b_plddt_gate": True, "b_ellipro_min": 0.5, "b_discotope_min": 0.90,
+         # BepiPred-3.0's own CLI default, so a residue this arm calls an
+         # epitope is one BepiPred would call an epitope too.
+         "b_bepipred_min": bepipred.DEFAULT_THRESHOLD,
          # Host self-similarity. The same rule the T arms use, so one setting
          # governs the whole run, plus a B-only threshold for the whole-peptide
          # measure below.
@@ -158,7 +176,7 @@ def _smooth(x, w):
     return s.rolling(int(w), center=True, min_periods=1).mean().to_numpy()
 
 
-def residue_table(seqs, rules, keys=None, struct=None):
+def residue_table(seqs, rules, keys=None, struct=None, seq_ext=None):
     """One row per residue of every input sequence, with each predictor's score and vote.
 
     This is the B arm's finest grain, and the analogue of the T arms' pair
@@ -180,6 +198,7 @@ def residue_table(seqs, rules, keys=None, struct=None):
     """
     keys = list(keys or [s.key for s in scales.SCALES])
     struct = struct or {}
+    seq_ext = seq_ext or {}
     rows = []
     notes = []
     if scales.EMINI_TABLE_UNVERIFIED and "EMINI" in keys:
@@ -212,6 +231,28 @@ def residue_table(seqs, rules, keys=None, struct=None):
         d["Partial_Window"] = partial
         df = pd.DataFrame(d)
 
+        # BepiPred-3.0, where it ran. It is a fifth voter in this sub-arm, not a
+        # separate one: B_Scales_* keep meaning the four scales, and B_Seq_*
+        # carry the sub-arm's real totals. Where BepiPred scored only part of a
+        # protein (ESM-2's context ends at 1022 residues) the tail simply has
+        # one fewer voter, which `_need` handles because it reads B_Seq_Run.
+        bdf = seq_ext.get(prot)
+        bcol = BEPIPRED_SPEC["column"]
+        if bdf is not None and len(bdf):
+            keep = [c for c in bdf.columns if c != "Protein"]
+            df = df.merge(bdf[keep].drop_duplicates("Position"), on="Position", how="left")
+        if bcol in df.columns:
+            thr = float(rules.get("b_bepipred_min", bepipred.DEFAULT_THRESHOLD))
+            v = pd.to_numeric(df[bcol], errors="coerce")
+            ran = v.notna()
+            df[f"Thr_{BEPIPRED_SPEC['key']}"] = np.where(ran, thr, np.nan)
+            df[f"Vote_{BEPIPRED_SPEC['key']}"] = (ran & (v >= thr)).astype(int)
+            df["B_Seq_Above"] = df["B_Scales_Above"] + df[f"Vote_{BEPIPRED_SPEC['key']}"]
+            df["B_Seq_Run"] = df["B_Scales_Run"] + ran.astype(int)
+        else:
+            df["B_Seq_Above"] = df["B_Scales_Above"]
+            df["B_Seq_Run"] = df["B_Scales_Run"]
+
         sdf = struct.get(prot)
         if sdf is not None and len(sdf):
             keep = [c for c in sdf.columns if c != "Protein"]
@@ -220,13 +261,14 @@ def residue_table(seqs, rules, keys=None, struct=None):
 
     if not rows:
         empty = pd.DataFrame(columns=["Protein", "Position", "Residue",
-                                      "B_Scales_Above", "B_Scales_Run"])
+                                      "B_Scales_Above", "B_Scales_Run",
+                                      "B_Seq_Above", "B_Seq_Run"])
         return empty, notes
     res = pd.concat(rows, ignore_index=True)
 
     # ---- sequence sub-arm
-    need = consensus._need(rules["b_min_agree"], res["B_Scales_Run"])
-    res["B_Seq_Flagged"] = (res["B_Scales_Above"] >= need).fillna(False)
+    need = consensus._need(rules["b_min_agree"], res["B_Seq_Run"])
+    res["B_Seq_Flagged"] = (res["B_Seq_Above"] >= need).fillna(False)
     if rules.get("b_require_scales"):
         for k in rules["b_require_scales"]:
             if f"Vote_{k}" in res:
@@ -414,8 +456,11 @@ def _span_row(prot, g, seq, margin, a, b, cols):
     row = {"Protein": prot, "Start": a + 1, "End": b + 1, "Peptide": seq[a:b + 1],
            "Length": b - a + 1,
            "B_Scales_Run": int(sub["B_Scales_Run"].max()),
-           "B_Agree_Seq": int(sub["B_Scales_Above"].max()),
-           "B_Mean_Agree": round(float(sub["B_Scales_Above"].mean()), 3),
+           # B_Agree_Seq is the SEQUENCE SUB-ARM's agreement, so it counts
+           # BepiPred too where it ran -- B_Seq_Run says out of how many.
+           "B_Seq_Run": int(sub["B_Seq_Run"].max()),
+           "B_Agree_Seq": int(sub["B_Seq_Above"].max()),
+           "B_Mean_Agree": round(float(sub["B_Seq_Above"].mean()), 3),
            "B_Flag_Fraction": round(float(sub["B_Flagged"].astype(bool).mean()), 4),
            "Partial_Window": bool(sub["Partial_Window"].any()),
            "B_Peak_Position": int(sub["Position"].iloc[int(np.nanargmax(margin[a:b + 1]))]),
@@ -532,7 +577,7 @@ def rank(pep, rules):
     if pep.empty:
         return pep
     w = rules["rank_weights"]
-    agree = (pep["B_Agree_Seq"] / pep["B_Scales_Run"].replace(0, np.nan)).fillna(0.0).clip(0, 1)
+    agree = (pep["B_Agree_Seq"] / pep["B_Seq_Run"].replace(0, np.nan)).fillna(0.0).clip(0, 1)
     strength = _pct(pep["B_Margin"])
     acc_col = f"Mean_{TOOL_BY_KEY['EMINI'].col}" if "EMINI" in TOOL_BY_KEY else None
     access = _pct(pep[acc_col]) if acc_col and acc_col in pep else pd.Series(0.5, index=pep.index)
@@ -689,7 +734,7 @@ def host_mimicry(pep, rules, notes=None):
     return pep
 
 
-def analyse(seqs, rules, keys=None, struct=None, whole=False):
+def analyse(seqs, rules, keys=None, struct=None, whole=False, seq_ext=None):
     """seqs: {protein: sequence}. -> the arm's result dict, shaped like consensus.analyse.
 
     ``struct`` is optional per-protein structure data; see `residue_table`.
@@ -697,7 +742,7 @@ def analyse(seqs, rules, keys=None, struct=None, whole=False):
     flagged runs inside it -- see `whole_peptides`. The Comparison tab uses it,
     because a tested peptide must be scored as the thing that was tested.
     """
-    res, notes = residue_table(seqs, rules, keys, struct=struct)
+    res, notes = residue_table(seqs, rules, keys, struct=struct, seq_ext=seq_ext)
     pep = whole_peptides(res, seqs, rules) if whole else candidate_peptides(res, seqs, rules)
     if not pep.empty:
         pep = rank(pep, rules)
@@ -745,8 +790,12 @@ def funnel(res, pep, rules, whole=False):
         # The sequence sub-arm's own count, not the combined flag: this step is
         # "what the scales said", and reporting the union here would credit the
         # scales with residues only the structure predictors flagged.
+        n_seq = int(res["B_Seq_Run"].max())
+        n_scale = int(res["B_Scales_Run"].max())
+        what = (f"{n_seq} sequence predictors" if n_seq > n_scale
+                else f"{n_scale} scales")
         steps.append((f"... above threshold in at least "
-                      f"{rules['b_min_agree']} of {int(res['B_Scales_Run'].max())} scales",
+                      f"{rules['b_min_agree']} of {what}",
                       int(res["B_Seq_Flagged"].sum())))
     if n_res and "B_Struct_Run" in res and int(res["B_Struct_Run"].max()) > 0:
         n_struct = int(res["B_Struct_Run"].max())

@@ -344,7 +344,25 @@ def health_iedb_bundle_ii(deep):
     return checks
 
 
-HEALTH = {"netmhcpan": health_netmhcpan, "mixmhcpred": health_mixmhcpred, "mhcflurry": health_mhcflurry,
+def health_bepipred(deep):
+    """BepiPred-3.0: optional, so an absent tool is reported as not ready, never as an error.
+
+    Without this the form would draw its readiness dot green by default and
+    promise a predictor the run cannot reach.
+    """
+    import bcell_bepipred as _bp
+    m = config.model("bepipred") or {}
+    st = _bp.locate_bepipred(m.get("dir") or None)
+    checks = [_check("BepiPred-3.0 checkout", st.available,
+                     (st.path or st.detail) + _auto(m, "dir"))]
+    if st.available:
+        full = _bp.bepipred_status(m.get("dir") or None, m.get("python") or None)
+        checks.append(_check("fair-esm and torch", full.available,
+                             "ok" if full.available else full.detail))
+    return checks
+
+
+HEALTH = {"bepipred": health_bepipred, "netmhcpan": health_netmhcpan, "mixmhcpred": health_mixmhcpred, "mhcflurry": health_mhcflurry,
           "prime": health_prime, "iedb_bundle": health_iedb_bundle, "bigmhc": health_bigmhc,
           "mixmhc2pred": health_mixmhc2pred, "iedb_bundle_ii": health_iedb_bundle_ii,
           "screen": health_screen, "immuscope": health_immuscope, "tlimmuno2": health_tlimmuno2,

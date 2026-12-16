@@ -17,6 +17,7 @@ environment variables are all still found and used if that is what is on disk.
 |---|---|
 | **Pipeline** tab: one form, nine models, chained, filters, per-peptide summary | working |
 | **B-cell arm**, sequence sub-arm: linear epitopes, four propensity scales (`bcell_scales.py`) | working (values not yet checked against IEDB) |
+| **B-cell arm**, sequence sub-arm: BepiPred-3.0, a fifth voter (`bcell_bepipred.py`) | adapter written and tested offline; **not yet run against the live tool** |
 | **B-cell arm**, structure sub-arm: ElliPro and DiscoTope-3.0 over an uploaded or fetched structure (`bcell_structure.py`, `bcell_struct_predictors.py`) | working (both tools optional; absent means sequence-only, not a failed run) |
 | **B-cell arm** in the Comparison tab and the wet-lab panel (`B` rows, whole-peptide scoring) | working |
 | **Simulation** tab: epitopes → T/B/antibody response over months (`immune_sim/`) | working, validated out-of-sample |
@@ -266,8 +267,35 @@ defining property (a random hexapeptide scores exactly 1.0) true whatever the ta
 candidate calling is sound; how Emini ranks one residue against another is not verified, and every run
 that uses it says so.
 
-BepiPred-3.0 and a structure sub-arm (ElliPro and DiscoTope-3.0, through `epitope-compare`) attach at
-marked seams; see `DESIGN_BCELL.md`.
+### BepiPred-3.0: a fifth voter, not a fifth sub-arm
+
+The four scales are fixed arithmetic over a sliding window. **BepiPred-3.0** is the other kind of
+evidence — ESM-2 650M embeddings behind a trained ensemble — and it is the current state of the art
+for linear B-cell epitopes from sequence alone. It is optional and discovered rather than bundled
+(academic-use-only, ~2.5 GB of weights); see `INSTALL.md` §9a.
+
+It belongs to the **sequence** sub-arm, beside the scales, not beside ElliPro and DiscoTope. It needs
+no coordinates, it reads the same pasted protein, and it answers the scales' question. So its vote
+joins their agreement count: `B_Seq_Run` reads **5** where it ran and **4** where it did not, and the
+agreement rule is applied against that number rather than a fixed one. Installing or removing it
+therefore changes the denominator honestly instead of silently changing how hard the rule is to pass.
+`B_Scales_Above` and `B_Scales_Run` keep meaning the four scales alone.
+
+Two limits the run reports rather than hides:
+
+- **ESM-2 stops at 1022 residues.** Past that, a long protein is scored by the scales alone, the
+  denominator drops back to 4 over the tail, and the warning says how much was covered.
+- **The profile is checked, not trusted.** BepiPred's output file carries no position column — row
+  order is the only thing tying a score to a residue — so the residue letters it echoes back are
+  compared with the input and a mismatch is refused outright. A per-residue profile laid on the
+  wrong sequence gives candidates that look entirely reasonable and are wrong.
+
+(The engine also never passes your protein names to it: BepiPred takes the whole FASTA header as its
+accession and writes it *unquoted* into a comma-separated file, so a protein called `spike, trimer`
+would corrupt the output. It gets generated keys and the profile is mapped back afterwards.)
+
+The structure sub-arm (ElliPro and DiscoTope-3.0, through `epitope-compare`) is described above; see
+`DESIGN_BCELL.md` for the design and its open questions.
 
 ## The Construct tab: assemble, check, screen
 

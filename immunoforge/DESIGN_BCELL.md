@@ -352,7 +352,16 @@ borrows epicmp's *predictor adapters* and nothing else.
 1. **Scales-only sequence arm.** Zero new dependencies, exercises the whole
    contract end-to-end: candidates appear in a run, sort, filter and reach the
    Construct basket. Proves the seam before any install burden.
-2. **BepiPred-3.0** behind `common/discover.py`, with graceful absence.
+2. **BepiPred-3.0** behind its own adapter (`bcell_bepipred.py`), with graceful
+   absence. **Done**, late — stages 3 and 4 were built first. One thing the
+   design did not anticipate: BepiPred had to be written against its *source*
+   rather than its README, because three load-bearing behaviours are
+   undocumented. It takes the whole FASTA header as the accession and writes it
+   unquoted into a CSV (so protein names never reach it); a single non-standard
+   residue `sys.exit`s the whole batch (so the input is pre-filtered); and ESM-2
+   truncates at 1022 residues by writing *fewer rows*, which is reported rather
+   than silently absorbed. Its output carries no position column, so the residue
+   letters are checked against the input before the profile is used.
 3. **Three-way regions** and the report's region map.
 4. **Structure sub-arm:** upload, chain alignment (§8.6), ElliPro, then
    DiscoTope-3.0, then sub-arm concordance. **Done**, with one change of plan:

@@ -328,4 +328,107 @@ _lab = [st["label"] for st in _w["funnel"]]
 ok(any("end to end" in x for x in _lab), "the whole-mode funnel says peptides were given, not found")
 ok(not any("in runs of" in x for x in _lab), "and does not claim runs it never looked for")
 
+# ---------------------------------------------------------------- BepiPred-3.0
+
+# The adapter is tested offline, against fixtures built the way BepiPred's own
+# source builds its output. The tool itself is a 2.5 GB ESM-2 download and is
+# academic-use-only, so it is never required for the suite to pass -- which is
+# the same promise the arm makes to a user who has not installed it.
+import bcell_bepipred as BP                                                    # noqa: E402
+
+ok(BP.DEFAULT_THRESHOLD == 0.1512, "the arm uses BepiPred's own CLI default threshold")
+ok(CB.resolve_rules("balanced")["b_bepipred_min"] == BP.DEFAULT_THRESHOLD,
+   "... and the rule carries it")
+ok([t.key for t in CB.SEQ_TOOLS][-1] == "BEPIPRED", "BepiPred is a SEQUENCE sub-arm tool")
+ok(CB.SUB_ARM["BEPIPRED"] == "sequence", "... and is labelled as one")
+
+# absent is not an error: every entry point reports rather than raises
+_st = BP.locate_bepipred("/nonexistent/path")
+ok(not _st.available and "not found" in _st.detail, "an absent tool reports, it does not raise")
+ok(BP.availability("/nonexistent/path")["bepipred"]["available"] is False,
+   "availability says so in the shape the run details carry")
+_prof, _notes = BP.run_bepipred({"a": "MKTWW"}, tempfile.mkdtemp(), path="/nonexistent/path")
+ok(_prof == {} and _notes, "running an absent tool gives nothing and says why")
+
+# BepiPred takes the WHOLE fasta header as the accession and writes it unquoted
+# into a comma-separated file, so the user's protein names never go near it
+_d = tempfile.mkdtemp()
+_fa = os.path.join(_d, "in.fasta")
+_back = BP.write_fasta({"spike, trimer": "MKTWW", "spike, trimer": "QQYY", "ok": "AAAA"}, _fa)
+ok(all(k.startswith("p") and k[1:].isdigit() for k in _back), "generated keys, not names")
+_txt = open(_fa).read()
+ok("," not in _txt, "no comma reaches BepiPred's input, whatever the protein is called")
+ok(_txt.startswith(">p0\n"), "and the fasta is well formed")
+
+# a residue ESM-2 rejects would sys.exit the WHOLE batch, so it is caught first
+_good, _n = BP.check_sequences({"fine": "MKTWW", "has J": "MKTJW"})
+ok(list(_good) == ["fine"], "a protein with a non-standard residue is dropped, not fatal")
+ok(any("does not accept J" in x for x in _n), "... and the run says which and why")
+
+# the output parser, against a fixture written exactly as bp3/bepipred3.py writes it:
+# header, then rows, with the leading space its f-string puts on the fourth field
+_hdr = "Accession,Residue,BepiPred-3.0 score,BepiPred-3.0 linear epitope score"
+_rows = [f"{a},{r},{0.1 * (i + 1):.4f}, {0.2 * (i + 1):.4f}"
+         for a, sq in (("p0", "MKTWW"), ("p1", "QQYY")) for i, r in enumerate(sq)]
+_raw_csv = os.path.join(_d, "raw_output.csv")
+open(_raw_csv, "w").write(_hdr + "\n" + "\n".join(_rows) + "\n")
+_raw = BP.parse_raw_output(_raw_csv)
+ok(sorted(_raw) == ["p0", "p1"], "both antigens come out of one file")
+ok(list(_raw["p0"]["Position"]) == [1, 2, 3, 4, 5], "position is derived, 1-based")
+ok("".join(_raw["p0"]["Residue"]) == "MKTWW", "residues survive")
+ok(abs(_raw["p0"][BP.SCORE_COL].iloc[4] - 0.5) < 1e-9, "the score column is read")
+ok(abs(_raw["p0"][BP.LINEAR_COL].iloc[4] - 1.0) < 1e-9,
+   "and so is the linear one, despite its leading space")
+
+# the mapping is checked, not trusted: position is NOT in BepiPred's file, so the
+# only thing tying a score to a residue is row order. A profile laid on the wrong
+# sequence would give candidates that look fine and are wrong.
+_pr, _pn = BP.profiles(_raw, {"p0": "alpha", "p1": "beta"}, {"alpha": "MKTWW", "beta": "QQYY"})
+ok(sorted(_pr) == ["alpha", "beta"] and _pn == [], "a matching profile maps back cleanly")
+try:
+    BP.profiles(_raw, {"p0": "alpha"}, {"alpha": "AAAAA"})
+    ok(False, "a mismatched profile must be refused")
+except ValueError as e:
+    ok("does not line up" in str(e), "a mismatched profile is refused, not used")
+
+# ESM-2 stops at 1022 residues: a short profile is allowed but must be reported
+_, _tn = BP.profiles({"p0": _raw["p0"]}, {"p0": "alpha"}, {"alpha": "MKTWW" + "A" * 50})
+ok(any("scored only the first" in x for x in _tn), "a truncated profile is reported")
+
+# ---- and the vote it casts, which is the point of all of the above
+
+_BSEQ = "MKTWWQQYYRNTDGSTDYGILQINSRWWCNDGRTPGSRNLCNIPCSALLSSDITASVNCAKK"
+_brules = CB.resolve_rules("balanced")
+_no = CB.residue_table({"q": _BSEQ}, _brules)[0]
+ok(set(_no["B_Seq_Run"]) == {4}, "without BepiPred the sequence sub-arm has four voters")
+ok((_no["B_Seq_Above"] == _no["B_Scales_Above"]).all(), "... and its count is the scales'")
+
+_sc = np.full(len(_BSEQ), 0.05)
+_sc[20:35] = 0.8
+_ext = {"q": pd.DataFrame({"Position": np.arange(1, len(_BSEQ) + 1), BP.SCORE_COL: _sc})}
+_yes = CB.residue_table({"q": _BSEQ}, _brules, seq_ext=_ext)[0]
+ok(set(_yes["B_Seq_Run"]) == {5}, "with BepiPred it has five")
+ok(int(_yes["Vote_BEPIPRED"].sum()) == 15, "and votes exactly where it is above threshold")
+ok((_yes["B_Seq_Above"] == _yes["B_Scales_Above"] + _yes["Vote_BEPIPRED"]).all(),
+   "the sequence count is scales + BepiPred")
+ok(set(_yes["B_Scales_Run"]) == {4}, "B_Scales_* still means the four scales alone")
+
+# the truncation case end to end: the tail keeps four voters, so the agreement
+# rule stays honest instead of becoming impossible to pass
+_part = {"q": pd.DataFrame({"Position": np.arange(1, 31), BP.SCORE_COL: _sc[:30]})}
+_tr = CB.residue_table({"q": _BSEQ}, _brules, seq_ext=_part)[0]
+ok(set(_tr["B_Seq_Run"][:30]) == {5} and set(_tr["B_Seq_Run"][30:]) == {4},
+   "where BepiPred stops, the denominator drops with it")
+ok(int(_tr["Vote_BEPIPRED"][30:].sum()) == 0, "and casts no vote past its own output")
+
+# a run reports it as a tool of the sequence sub-arm, and the funnel says five
+_bres = CB.analyse({"q": _BSEQ}, _brules, seq_ext=_ext)
+ok(("BEPIPRED", "sequence") in [(t["key"], t["sub_arm"]) for t in _bres["tools"]],
+   "the run lists BepiPred among the sequence tools")
+ok(_bres["sub_arms"] == ["sequence"], "it does not invent a sub-arm of its own")
+ok(any("5 sequence predictors" in st["label"] for st in _bres["funnel"]),
+   "and the funnel counts five voters, not four scales")
+ok(any("of 4 scales" in st["label"] for st in CB.analyse({"q": _BSEQ}, _brules)["funnel"]),
+   "... while a run without it still says four scales")
+
 print(f"B-cell arm tests passed ({checks} checks)")

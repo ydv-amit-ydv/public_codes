@@ -20,6 +20,7 @@ import time
 import pandas as pd
 
 import bcell_scales as scales
+import bcell_bepipred as bepipred
 import bcell_struct_predictors as bstruct_pred
 import bcell_structure as bstruct
 import comparative
@@ -55,15 +56,20 @@ def normalise(params):
     if whole and mode != "peptides":
         raise ValueError("Scoring peptides whole needs the peptide input mode: there is nothing "
                          "to score end to end when the input is a protein to scan.")
+    # BepiPred is opt-in per run but defaults to on: a user who installed it
+    # wants it, and a user who has not installed it is unaffected either way --
+    # the stage reports it is absent and the scales carry the sub-arm.
+    want_bp = p.get("bepipred")
+    want_bp = True if want_bp is None else bool(want_bp)
     return {"text": p.get("text", ""), "mode": mode, "models": models, "whole": whole,
-            "panel": str(p.get("panel") or ""),
+            "bepipred": want_bp, "panel": str(p.get("panel") or ""),
             "preset": p.get("preset") or "balanced", "rules": p.get("rules") or {},
             "structure": None if whole else _normalise_structure(p.get("structure")),
             "scales": [s.key for s in scales.SCALES if models[s.key.lower()]]}
 
 
 def _cfg_path(model, key):
-    """A path from Settings for one of the structure tools, or "" if unset."""
+    """A path from Settings for one of the external tools, or "" if unset."""
     try:
         return (config.model(model) or {}).get(key) or ""
     except Exception:
@@ -146,6 +152,9 @@ def preview(params):
         warns.append("No sequence to scan for B-cell epitopes.")
     if scales.EMINI_TABLE_UNVERIFIED and "EMINI" in p["scales"]:
         warns.append(scales.EMINI_TABLE_NOTE)
+    if p.get("bepipred") and bepipred.locate_bepipred(_cfg_path("bepipred", "dir")).available:
+        plan.append({"name": "bcell_bepipred", "label": "BepiPred-3.0 (ESM-2 embeddings)",
+                     "work": int(n), "weight": timing.expected_seconds("bcell_bepipred", n)})
     st = p.get("structure")
     if st:
         tools = [k for k in STRUCTURE_MODEL_KEYS if st["models"].get(k)]
@@ -195,6 +204,9 @@ def stage_plan(p, n_res=None):
     n = n_res if n_res is not None else n_unique(p)
     plan = [{"name": "bcell_scales", "label": f"B-cell propensity scales ({len(p['scales'])})",
              "work": int(n), "weight": timing.expected_seconds("bcell_scales", n)}]
+    if p.get("bepipred") and bepipred.locate_bepipred(_cfg_path("bepipred", "dir")).available:
+        plan.append({"name": "bcell_bepipred", "label": "BepiPred-3.0 (ESM-2 embeddings)",
+                     "work": int(n), "weight": timing.expected_seconds("bcell_bepipred", n)})
     st = p.get("structure")
     if st:
         tools = [k for k in STRUCTURE_MODEL_KEYS if st["models"].get(k)]
@@ -208,6 +220,33 @@ def stage_plan(p, n_res=None):
     plan.append({"name": "bcell_merge", "label": "B-cell consensus and candidates",
                  "work": int(n), "weight": timing.expected_seconds("bcell_merge", n)})
     return plan
+
+
+def _bepipred_stage(p, seqs, job=None):
+    """Run BepiPred-3.0 over the run's sequences. -> (frames, info, warnings).
+
+    Never fatal. If the tool is missing, broken or slow, the sequence sub-arm
+    falls back to the four scales and the run says which voter it lost.
+    """
+    warns = []
+    exe = _cfg_path("bepipred", "python") or None
+    st = bepipred.bepipred_status(_cfg_path("bepipred", "dir") or None, exe)
+    if not st.available:
+        return {}, {"available": False, "detail": st.detail}, [st.detail]
+
+    workdir = os.path.join(config.run_dir(job.id if job else "bp3"), "bepipred")
+    try:
+        prof, notes = bepipred.run_bepipred(
+            seqs, workdir, path=st.path, python_exe=exe,
+            esm_dir=_cfg_path("bepipred", "esm_dir") or None)
+    except ValueError as e:
+        # A profile that does not line up with its sequence: refuse it rather
+        # than map scores onto the wrong residues.
+        return {}, {"available": True, "detail": str(e)}, [str(e)]
+    warns += notes
+    frames = bepipred.residue_frames(prof)
+    return frames, {"available": True, "path": st.path,
+                    "proteins": sorted(frames), "threshold": bepipred.DEFAULT_THRESHOLD}, warns
 
 
 def _structure_stage(p, seqs, job=None):
@@ -374,6 +413,16 @@ def run(params, job):
     job.log(f"{len(seqs)} protein(s), {n_res:,} residues, scales: {', '.join(p['scales'])}")
     job.finish_stage("bcell_scales", f"{n_res:,} residues scored")
 
+    seq_frames, bp_info = {}, None
+    if p["bepipred"] and any(st["name"] == "bcell_bepipred" for st in stage_plan(p, n_res)):
+        job.update("bcell_bepipred", msg=f"ESM-2 over {len(seqs)} protein(s)", state="running")
+        seq_frames, bp_info, bw = _bepipred_stage(p, seqs, job)
+        warns += bw
+        job.finish_stage(
+            "bcell_bepipred",
+            f"{len(seq_frames)} of {len(seqs)} protein(s) scored"
+            if seq_frames else "not scored; propensity scales only")
+
     struct_frames, struct_info = {}, None
     if p["structure"]:
         tools = [k for k in STRUCTURE_MODEL_KEYS if p["structure"]["models"].get(k)]
@@ -387,7 +436,7 @@ def run(params, job):
             if struct_frames else "no structure scored; sequence sub-arm only")
 
     res = consensus_b.analyse(seqs, rules, p["scales"], struct=struct_frames or None,
-                              whole=p["whole"])
+                              whole=p["whole"], seq_ext=seq_frames or None)
 
     job.update("bcell_merge", msg="agreement, candidates, clustering", state="running")
     pep, cands, residues = res["peptides"], res["candidates"], res["residues"]
@@ -424,7 +473,8 @@ def run(params, job):
 
     info = {"mode": p["mode"], "whole": p["whole"], "lengths": None, "alleles": [], "models": p["scales"],
             "proteins": list(seqs), "residues": n_res, "input_chars": len(p["text"]),
-            "structure": struct_info, "sub_arms": res.get("sub_arms", ["sequence"])}
+            "structure": struct_info, "bepipred": bp_info,
+            "sub_arms": res.get("sub_arms", ["sequence"])}
     details = {"job": job.id, "mhc_class": MHC_CLASS, "arm": consensus_b.ARM,
                "preset": p["preset"], "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
                "input": info, "rules": rules, "tools": res["tools"], "funnel": res["funnel"],

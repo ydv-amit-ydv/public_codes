@@ -52,6 +52,12 @@ DEFAULT = {
         "screen": {"enabled": True, "python": "auto"},
         "mixmhcpred": {"enabled": True, "python": "auto", "home": "auto"},
         "prime": {"enabled": True, "python": "auto", "home": "auto"},
+        # The B-cell arm's optional external predictors. Enabled by default and
+        # simply absent on most installs: the arm discovers them and runs
+        # without them, so "enabled" here means "use it if it is there".
+        # "dir" is the checkout; "python" an interpreter that can import the
+        # tool's dependencies, when that is not the engine's own.
+        "bepipred": {"enabled": True, "dir": "", "python": "", "esm_dir": ""},
     },
 }
 

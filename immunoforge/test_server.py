@@ -6,7 +6,7 @@
 NetMHCpan and BigMHC are replaced by stub executables whose output copies the
 real formats (NetMHCpan 4.2d table; BigMHC .prd with mhc,pep,len,BigMHC_* columns).
 """
-import glob, json, os, stat, sys, tempfile, textwrap
+import glob, io, json, os, stat, sys, tempfile, textwrap
 
 REAL_PY, REAL_HOME = os.environ.get("BIGMHC_PYTHON"), os.environ.get("BIGMHC_HOME")   # optional real BigMHC
 TMP = tempfile.mkdtemp()
@@ -1624,6 +1624,30 @@ for _ in range(180):
 assert _ss2["state"] == "done", _ss2.get("error")
 assert "no row is a B-cell entry" in " ".join(_ss2["summary"]["warnings"]), _ss2["summary"]["warnings"]
 
+# BepiPred-3.0 is not installed in this environment, which is the common case and
+# the one the arm promises to survive: no stage for it, four voters in the sequence
+# sub-arm rather than five, and a run that completes on the propensity scales.
+_bp = {"mhc_class": 3, "mode": "scan", "preset": "balanced",
+       "text": ">q\nMKTWWQQYYRNTDGSTDYGILQINSRWWCNDGRTPGSRNLCNIPCSALLSSDITASVNCAKK",
+       "models": {"parker": True, "emini": True, "ks": True, "kt": True},
+       "bepipred": True}
+_bpid = c.post("/api/pipeline/run", json=_bp).get_json()["id"]
+for _ in range(180):
+    _bps = c.get(f"/api/jobs/{_bpid}").get_json()
+    if _bps["state"] in ("done", "failed"):
+        break
+    time.sleep(0.5)
+assert _bps["state"] == "done", _bps.get("error")
+assert [x["name"] for x in _bps["stages"]] == ["bcell_scales", "bcell_merge"], _bps["stages"]
+assert c.get(f"/api/jobs/{_bpid}/result?table=pairs").status_code == 200
+_mcsv = c.get(f"/api/jobs/{_bpid}/csv?table=master")
+assert _mcsv.status_code == 200, _mcsv.status_code
+_master = _pd.read_csv(io.StringIO(_mcsv.data.decode()))
+assert set(_master["B_Seq_Run"]) == {4}, "no BepiPred means four voters, honestly counted"
+assert set(_master["B_Scales_Run"]) == {4}, "and the scales are all four of them"
+assert "Vote_BEPIPRED" not in _master.columns, "no column for a tool that did not run"
+
 print("B-cell comparison ok: panel rows, whole-peptide scoring, verdicts, scan ride-along")
+print("BepiPred absence ok: no stage, four voters, run completes on the scales")
 
 print("all tests passed")

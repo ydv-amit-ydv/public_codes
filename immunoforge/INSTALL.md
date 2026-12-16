@@ -717,6 +717,53 @@ just notes that it was not checked.
 
 ---
 
+## 9a. BepiPred-3.0 (optional, the B-cell sequence sub-arm)
+
+The four propensity scales ship with the engine. **BepiPred-3.0** is the
+sequence sub-arm's learned predictor and is optional: it is academic-use-only
+and pulls a ~2.5 GB ESM-2 model, so it is discovered rather than bundled. The
+B-cell arm works without it.
+
+```bash
+git clone https://github.com/UberClifford/BepiPred-3.0.git ~/bcell-tools/bp3/repo
+```
+
+Its pinned 2022 requirements do not build on current Python. Install the
+dependencies it actually needs instead — any recent versions work:
+
+```bash
+pip install fair-esm torch pandas numpy
+```
+
+Then point the engine at it, either with an environment variable:
+
+```bash
+export IMMUNOFORGE_BEPIPRED_DIR=~/bcell-tools/bp3/repo
+```
+
+or in **Settings → bepipred → dir**. If its dependencies live in a different
+environment from the engine's, set **bepipred → python** to that interpreter;
+the adapter runs it as a subprocess, so the two never have to share a venv.
+
+Check it is found:
+
+```bash
+python3 -c "import bcell_bepipred as b; print(b.bepipred_status())"
+```
+
+The first run downloads the ESM-2 650M weights to your torch hub cache and will
+take a while. Set **bepipred → esm_dir** to keep the per-antigen encodings
+somewhere persistent if you will re-run the same antigens.
+
+Two caveats worth knowing before you rely on it:
+
+- **ESM-2's context ends at 1022 residues.** On a longer protein BepiPred scores
+  only the start; the rest is judged by the four scales alone. The run says so,
+  and the agreement denominator drops from 5 to 4 over the tail rather than
+  pretending a vote was cast.
+- **It is an ESM-2 forward pass per antigen.** On a CPU that is minutes, not
+  milliseconds. It gets its own stage in the progress list for that reason.
+
 ## 9b. The B-cell structure predictors (optional)
 
 The B-cell arm works out of the box: its four propensity scales ship with the engine and need

@@ -236,6 +236,32 @@ MODELS = [
          licence="Published scale; the implementation is part of this engine.",
          refs=["Kolaskar AS, Tongaonkar PC. A semi-empirical method for prediction of antigenic determinants on protein antigens. FEBS Lett 1990;276:172-174."]),
 
+    dict(key="bepipred", name="BepiPred-3.0", full="B-cell epitope prediction from a protein language model", cls="B",
+         role="Linear B-cell epitope prediction from sequence alone", version="BepiPred-3.0 (standalone)",
+         by="Clifford, Hoie et al. (DTU Health Tech); run as its own program from bcell_bepipred.py",
+         inputs="The same pasted protein sequence the propensity scales read. No structure, no allele.",
+         outputs=[("B_BepiPred", "Per-residue epitope probability from the averaged ensemble, 0-1"),
+                  ("B_BepiPred_Linear", "The same score under a rolling mean -- BepiPred's own 'linear epitope score'"),
+                  ("Thr_BEPIPRED", "The epitope cut-off, 0.1512 by default -- BepiPred's own CLI default"),
+                  ("Vote_BEPIPRED", "1 when the residue is at or above that cut-off")],
+         method=("Each antigen is embedded by ESM-2 650M, a protein language model trained on UniRef, and the per-residue embeddings are read by an "
+                 "ensemble of small trained networks whose averaged positive probability is the score. This is a different kind of evidence from the "
+                 "four propensity scales beside it: they are fixed arithmetic over a sliding window of amino-acid properties, while this has learned "
+                 "what epitopes look like from data. It also lines up conceptually with DiscoTope-3.0 in the structure sub-arm, which is likewise a "
+                 "protein-language-model method, so the two routes are comparable rather than merely coexistent."),
+         use=("A fifth voter in the SEQUENCE sub-arm of the B-cell arm, not a sub-arm of its own. Its vote joins the four scales' agreement count, so "
+              "B_Seq_Run reads 5 rather than 4 and the agreement rule is applied against that -- installing or removing it changes the denominator "
+              "honestly rather than silently changing how hard the rule is to pass."),
+         limits=("Optional and not bundled: it is academic-use-only and needs a ~2.5 GB ESM-2 download, so the arm discovers it and runs without it. "
+                 "Two limits matter in practice. ESM-2's context ends at 1022 residues, so for a longer protein BepiPred scores only the start and the "
+                 "rest of the sequence is judged by the scales alone -- the run says so, and the agreement denominator drops to 4 there rather than "
+                 "pretending a vote was cast. And it is an ESM-2 forward pass per antigen, which on a CPU is minutes, not milliseconds. "
+                 "One more thing worth knowing about its output rather than its model: it writes the whole FASTA header as the accession, unquoted, "
+                 "into a comma-separated file, so this engine never passes your protein names to it -- it writes its own keys and maps the profile "
+                 "back afterwards, checking the residue letters match before using it."),
+         licence="Academic use only (DTU Health Tech); downloaded separately and not bundled with this engine.",
+         refs=["Clifford JN, Hoie MH, Deleuran S, et al. BepiPred-3.0: improved B-cell epitope prediction using protein language models. "
+               "Protein Sci 2022;31(12):e4497."]),
     dict(key="ellipro", name="ElliPro", full="Antibody epitope prediction from protrusion index", cls="B",
          role="B-cell epitope prediction from structure (linear and conformational)", version="IEDB ElliPro 1.0 (Java)",
          by="Ponomarenko et al.; run as its own program from bcell_struct_predictors.py",
@@ -503,6 +529,15 @@ COLUMNS = [
     ("Host_B_Mimicry", "The shared run reaches the threshold (b_host_min_stretch, 9 by default), or the candidate matches a host protein entire. A reason to look, not proof of cross-reactivity: plenty of self-matching epitopes are usable, and an exact run is weaker evidence than it looks in a proteome of millions. In an exclude mode these candidates are removed."),
     ("B_Agree_Seq", "The highest number of sequence-route scales agreeing at any residue of this peptide."),
     ("B_Mean_Agree", "Mean number of agreeing scales across the peptide, not just its best residue."),
+    ("B_Seq_Run", "How many sequence predictors scored this residue: the four propensity scales, "
+                  "plus BepiPred-3.0 where it is installed and reached this far. It can fall by one "
+                  "near the end of a long protein, because ESM-2's context stops at 1022 residues "
+                  "and BepiPred scores nothing past it."),
+    ("B_Seq_Above", "How many of those sequence predictors put this residue above their own epitope "
+                    "threshold. This is what the sequence sub-arm's agreement rule is applied to, "
+                    "and it is read against B_Seq_Run, never against a fixed number -- so installing "
+                    "or removing BepiPred changes the denominator honestly instead of silently "
+                    "changing how hard the rule is to pass."),
     ("B_Flag_Fraction", "Fraction of the peptide's residues the arm flagged. For a region the scan "
                         "found this is 1.0 by construction; for a peptide handed in from outside -- a "
                         "wet-lab panel entry, or a peptide you pasted to be scored whole -- it says how "

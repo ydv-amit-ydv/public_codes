@@ -825,6 +825,7 @@ const HELP = {
  b_fetch: "With this on, the pasted sequence is checksummed and looked up in UniProt, and the matching AlphaFold model is downloaded. The checksum covers the <b>whole</b> sequence, so a mature chain will not match its own precursor entry &mdash; one cleaved signal peptide is enough to miss. When that happens, give the precursor&rsquo;s accession instead: either way the model is aligned to what you pasted and the numbering offset is carried, so a mature chain is scored correctly. Two network calls, to UniProt and to the EBI; turn this off to keep the run offline.",
  b_plddt_gate: "AlphaFold reports a per-residue confidence, pLDDT, and calls anything below 50 unplaceable. Those regions are drawn as extended, floppy ribbons &mdash; and ElliPro scores <b>protrusion</b>, so they protrude maximally by construction and come back as top hits for a reason that is not biology. With the gate on, a structure vote is withheld where the model does not believe its own coordinates; the score is still reported and the residue is marked, so nothing is hidden. On a confident model it changes nothing at all: on the AlphaFold model of hen egg lysozyme (mean pLDDT 98) the results are identical with it on and off. Turn it off for an experimental structure, where the B-factor column is not pLDDT.",
  b_require: "How the two sub-arms combine. They are counted separately and never pooled into one tally: four sequence scales and two structure predictors answer different questions from different evidence, and a majority across the pool would let either side outvote the other by arithmetic rather than agreement. <b>Either</b> is the widest. <b>Both</b> is the most selective and the most interesting &mdash; on hen egg lysozyme the concordant set covered a fifth of the protein and held five of the eight mapped antibody contact residues. Note that <b>Both</b> yields nothing for a protein with no structure, by design: there is nothing for the scales to agree with, and relaxing it would label sequence-only results as agreed.",
+ m_bepipred: "<b>BepiPred-3.0</b> (DTU): the sequence sub-arm's learned predictor \u2014 ESM-2 650M embeddings behind a trained ensemble, and the current state of the art for linear B-cell epitopes from sequence alone. It is a <b>fifth voter in the sequence sub-arm</b>, not a sub-arm of its own: it reads the same pasted protein the scales read and answers their question, so its vote joins their agreement count and the run reports \u20185 sequence predictors\u2019 instead of \u20184 scales\u2019. Optional and not bundled (academic-use-only, and a ~2.5 GB ESM-2 download): without it the four scales carry the sub-arm and nothing else changes. Two limits worth knowing: ESM-2 stops at 1022 residues, so past that a long protein is scored by the scales alone and the run says so; and it needs a GPU or patience, since it is an ESM-2 forward pass per antigen.",
  m_ellipro: "Approximates the protein by an ellipsoid and scores each residue by how far it protrudes. Neighbouring high-scoring residues are clustered into <b>conformational</b> patches; runs that happen to be contiguous in sequence are also reported as linear epitopes and enter as candidates directly. Geometry, not immunogenicity &mdash; and on a predicted model its top hits track the model&rsquo;s own uncertainty, which is what the pLDDT gate is for. Needs Java and the IEDB JAR.",
  m_discotope: "Embeds each residue with ESM-IF1, an inverse-folding model, then scores it with an ensemble of 100 XGBoost models. It reads the fold rather than the sequence, and is trained on epitope data rather than computed from geometry, so it is the strongest single B-cell predictor here. The heaviest tool in the engine: PyTorch plus about 1.7&nbsp;GB of weights, so it is absent from most installations.",
  b_min_agree: "How many scales must put a residue above their own threshold before it counts. Each scale has its own cut-off: Parker and Kolaskar-Tongaonkar use this protein\'s own mean (Kolaskar never below 1.0), Emini and Karplus-Schulz use 1.0, the value of an average residue. Note that all four track surface exposure, so they agree far more often than four independent predictors would: a majority here is weaker evidence than a majority on a T-cell arm.",
@@ -937,7 +938,8 @@ const ARMS = {
  // its own body instead of the allele-based one.
  3: {title: "B cell", tag: "B", who: "antibody epitopes", kind: "bcell", sizes: [], models: [
       ["parker", "Parker", "hydrophilicity", null], ["emini", "Emini", "surface accessibility", null],
-      ["ks", "Karplus-Schulz", "backbone flexibility", null], ["kt", "Kolaskar-Tongaonkar", "antigenic propensity", null]]}
+      ["ks", "Karplus-Schulz", "backbone flexibility", null], ["kt", "Kolaskar-Tongaonkar", "antigenic propensity", null],
+      ["bepipred", "BepiPred-3.0", "ESM-2, learned", "bepipred"]]}
 };
 const FILTERS = {
  1: [["rank_el_max","NetMHCpan %Rank EL ≤",0.1,0],["rank_ba_max","NetMHCpan %Rank BA ≤",0.1,0],["aff_max","NetMHCpan affinity ≤ (nM)",50,0],["mix_rank_max","MixMHCpred %Rank ≤",0.1,0],
@@ -957,15 +959,18 @@ const mode = () => document.querySelector("input[name=mode]:checked").value;
 let BSTRUCT_UPLOAD = "";
 function bcellBody(){
   const A = ARMS[3];
-  const models = A.models.map(([k, name, what]) =>
-    `<label class="i"><span class="dot" style="background:#3c3"></span><input type="checkbox" id="m_${k}" checked> <b>${name}</b> <span class="muted sm">${what}</span>${Q("m_" + k)}</label>`).join("");
+  /* The four scales are arithmetic and always work, so they keep a fixed green dot.
+     BepiPred-3.0 is the first predictor on this arm that can be absent, so a model
+     carrying a health key gets a real readiness dot instead of a promise. */
+  const models = A.models.map(([k, name, what, health]) =>
+    `<label class="i"><span class="dot${health ? " fdot" : ""}" data-m="${health || ""}"${health ? "" : ' style="background:#3c3"'}></span><input type="checkbox" id="m_${k}" data-health="${health || ""}" checked> <b>${name}</b> <span class="muted sm">${what}</span>${Q("m_" + k)}</label>`).join("");
   return `<div class="arm c3" id="arm3"><div class="armhead"><label><input type="checkbox" id="en3"> <span class="tag bcell">${A.tag}</span> ${A.title} <span class="muted" style="font-weight:400">${A.who}</span></label></div>
    <div class="armbody">
     <div class="sub">Predictors ${Q("b_models")}</div>${models}
     <div class="sub">Agreement ${Q("b_min_agree")}</div>
     <select id="b_min_agree" style="width:100%">
       <option value="any">Any one scale above its threshold</option>
-      <option value="majority" selected>A majority of the scales (recommended)</option>
+      <option value="majority" selected>A majority of the sequence predictors (recommended)</option>
       <option value="all">All of them</option></select>
     <div class="sub">Epitope length ${Q("b_length")}</div>
     <div class="grid2"><span>Shortest (aa)</span><input type="number" id="b_min_length" value="8" min="4" max="40" step="1">
@@ -998,11 +1003,13 @@ function bcellBody(){
        not biology. On the real AlphaFold model of human proinsulin, ElliPro&rsquo;s best linear epitope had 36 of its 39 residues below
        pLDDT&nbsp;50. Leave the gate on unless the structure is experimental.</div>
     </div>
-    <div class="box sm" style="margin-top:8px">The four scales above read <b>sequence</b> alone and find only <b>linear</b> epitopes.
+    <div class="box sm" style="margin-top:8px">The predictors above read <b>sequence</b> alone and find only <b>linear</b> epitopes.
      Most neutralising antibodies bind <b>conformational</b> epitopes, which needs the structure sub-arm &mdash; and even then a
      conformational patch is reported as annotation, not as a peptide, because its residues are contiguous in space and not in sequence.
-     All four scales track surface exposure, so they agree far more often than four independent predictors would: treat
-     &ldquo;majority&rdquo; here as weaker evidence than the same word on the T-cell arms.</div>
+     All four <i>scales</i> track surface exposure, so they agree far more often than four independent predictors would: treat
+     &ldquo;majority&rdquo; among them as weaker evidence than the same word on the T-cell arms. <b>BepiPred-3.0 is the exception</b>
+     &mdash; it learned what epitopes look like rather than measuring a property, so it is the one vote here that can genuinely
+     disagree with the other four. Where it ran, &ldquo;majority&rdquo; is out of five rather than four, and the run says which.</div>
     <div class="bad sm" id="nr3"></div>
    </div></div>`;
 }
@@ -1233,7 +1240,10 @@ function advRules(){
 function bcellParams(){
   const n = id => { const v = $(id).value; return v === "" ? null : +v; };
   const a = {enabled: $("en3").checked, models: {}};
-  ARMS[3].models.forEach(([k]) => a.models[k] = $("m_" + k).checked);
+  ARMS[3].models.forEach(([k]) => { if (k != "bepipred") a.models[k] = $("m_" + k).checked; });
+  /* BepiPred is not a propensity scale: it is a separate stage with its own
+     threshold, so it travels as its own flag rather than in `models`. */
+  a.bepipred = $("m_bepipred") ? $("m_bepipred").checked : false;
   a.rules = {b_min_agree: $("b_min_agree").value, b_min_length: n("b_min_length"), b_max_length: n("b_max_length"),
              b_host_min_stretch: n("b_host_min_stretch")};
   if ($("b_struct_on").checked) {
@@ -1797,7 +1807,8 @@ buildSingle();
 
 /* ---------- settings ---------- */
 const MODELS = ["netmhcpan", "mixmhcpred", "mhcflurry", "prime", "iedb_bundle", "bigmhc", "mixmhc2pred",
-                "iedb_bundle_ii", "immuscope", "tlimmuno2", "screen"];   /* screen = toxicity, allergenicity, IFN-gamma */
+                "iedb_bundle_ii", "immuscope", "tlimmuno2", "screen",   /* screen = toxicity, allergenicity, IFN-gamma */
+                "bepipred"];                                             /* B arm, optional: absent is normal, not broken */
 async function loadCfg(){
   const d = await (await fetch("api/config")).json();
   $("path").textContent = d.path; $("cfg").value = d.text;
@@ -1836,7 +1847,7 @@ $("pf_save").onclick = () => savePerf();
 $("pf_fast").onclick = () => savePerf({profile: "max", threads: 0, parallel_models: 2, nice: 0, stall_seconds: 900, timeout_minutes: 0});
 $("pf_gentle").onclick = () => savePerf({profile: "gentle", threads: 0, parallel_models: 1, nice: 10, stall_seconds: 900, timeout_minutes: 0});
 
-const CLASS_OF = {netmhcpan: 1, mixmhcpred: 1, mhcflurry: 1, prime: 1, iedb_bundle: 1, bigmhc: 1, mixmhc2pred: 2, iedb_bundle_ii: 2, immuscope: 2, tlimmuno2: 2};
+const CLASS_OF = {netmhcpan: 1, mixmhcpred: 1, mhcflurry: 1, prime: 1, iedb_bundle: 1, bigmhc: 1, mixmhc2pred: 2, iedb_bundle_ii: 2, immuscope: 2, tlimmuno2: 2, bepipred: 3};
 function showReadiness(m, d){
   document.querySelectorAll(`.fdot[data-m="${m}"]`).forEach(e => e.className = "dot fdot " + (d.ok ? "ok" : "bad"));
   const why = d.ok ? "" : ((d.checks.find(c => !c.ok && !c.warn) || {}).name || "not ready");
@@ -1846,10 +1857,14 @@ function showReadiness(m, d){
     if (!d.ok) { if (box.checked) AUTOOFF[box.id] = true; box.checked = false; box.disabled = true; lab.title = "Not ready: " + why + " (see Settings)"; }
     else { box.disabled = !!blocked; lab.title = ""; if (AUTOOFF[box.id] && !blocked) { box.checked = true; AUTOOFF[box.id] = false; } }
   });
-  for (const c of [1, 2]) {
+  for (const c of [1, 2, 3]) {
     const bad = Object.keys(NOTREADY).filter(k => NOTREADY[k] && CLASS_OF[k] == c);
-    const msg = bad.length ? "Not ready: " + bad.map(k => `${k} (${esc(NOTREADY[k])})`).join(", ") + ". See Settings." : "";
-    $("nr" + c).innerHTML = msg;
+    /* The B arm's only external predictor is optional, and not having it is the
+       normal case, so say what is lost rather than shouting that something broke. */
+    const msg = !bad.length ? ""
+      : c == 3 ? "Not installed: " + bad.join(", ") + ". The propensity scales carry the sequence sub-arm; see Settings to add it."
+      : "Not ready: " + bad.map(k => `${k} (${esc(NOTREADY[k])})`).join(", ") + ". See Settings.";
+    if ($("nr" + c)) $("nr" + c).innerHTML = msg;
     if ($("k_nr" + c)) $("k_nr" + c).innerHTML = msg;
   }
   queuePreview(); if (typeof singleModelChanged == "function" && $("s_model")) singleModelChanged();
