@@ -20,6 +20,8 @@ import time
 import pandas as pd
 
 import bcell_scales as scales
+import bcell_struct_predictors as bstruct_pred
+import bcell_structure as bstruct
 import consensus_b
 import netmhcpan_app as nm
 from common import config, runs, timing
@@ -27,9 +29,10 @@ from common import config, runs, timing
 MHC_CLASS = consensus_b.MHC_CLASS
 MODEL_KEYS = tuple(s.key.lower() for s in scales.SCALES)
 
-#: Appended as the structure sub-arm lands; kept separate so `preview` can say
-#: which sub-arms will actually run and agreement is never pooled across them.
-STRUCTURE_MODEL_KEYS: tuple = ()
+#: Structure-route predictors. Kept separate from MODEL_KEYS so `preview` can
+#: say which sub-arms will actually run, and so agreement is never pooled
+#: across them (DESIGN_BCELL.md section 5).
+STRUCTURE_MODEL_KEYS = ("ellipro", "discotope")
 
 
 def normalise(params):
@@ -49,8 +52,52 @@ def normalise(params):
         mode = "peptides"
     return {"text": p.get("text", ""), "mode": mode, "models": models,
             "preset": p.get("preset") or "balanced", "rules": p.get("rules") or {},
-            "structure": p.get("structure") or None,
+            "structure": _normalise_structure(p.get("structure")),
             "scales": [s.key for s in scales.SCALES if models[s.key.lower()]]}
+
+
+def _normalise_structure(st):
+    """Normalise the structure sub-arm's parameters, or None if it is off.
+
+    Off is the default and stays the default. The sequence sub-arm needs
+    nothing but the pasted protein; the structure sub-arm needs coordinates,
+    two external tools and, on the fetch route, two network services. A run
+    that did not ask for it must not acquire it.
+    """
+    if not st:
+        return None
+    st = dict(st)
+    if not st.get("enabled", True):
+        return None
+    given = {k.lower(): bool(v) for k, v in (st.get("models") or {}).items()}
+    models = {k: given.get(k, True) for k in STRUCTURE_MODEL_KEYS} if given else \
+             {k: True for k in STRUCTURE_MODEL_KEYS}
+    if not any(models.values()):
+        return None
+
+    per = {}
+    for name, spec in (st.get("proteins") or {}).items():
+        spec = dict(spec or {})
+        acc = (spec.get("accession") or "").strip().upper()
+        if acc and not bstruct.looks_like_accession(acc):
+            raise ValueError(
+                f"{acc!r} is not a UniProt accession (given for {name!r})."
+            )
+        per[name] = {"upload": spec.get("upload") or "", "accession": acc}
+
+    return {
+        "models": models,
+        "proteins": per,
+        # Looking a sequence up in UniProt and downloading a model are network
+        # calls, so they are opt-out and named as what they are.
+        "fetch": bool(st.get("fetch", True)),
+        "ellipro_jar": st.get("ellipro_jar") or None,
+        "discotope_dir": st.get("discotope_dir") or None,
+        "discotope_python": st.get("discotope_python") or None,
+        "min_score": float(st.get("min_score", 0.5)),
+        "max_dist": int(st.get("max_dist", 6)),
+        "threshold": float(st.get("threshold", 0.90)),
+    }
 
 
 def _seqs(p):
@@ -74,9 +121,31 @@ def preview(params):
         warns.append("No sequence to scan for B-cell epitopes.")
     if scales.EMINI_TABLE_UNVERIFIED and "EMINI" in p["scales"]:
         warns.append(scales.EMINI_TABLE_NOTE)
-    if p.get("structure"):
-        warns.append("A structure was supplied, but the structure sub-arm (ElliPro, DiscoTope-3.0) "
-                     "is not in this build; the run uses the sequence scales only.")
+    st = p.get("structure")
+    if st:
+        tools = [k for k in STRUCTURE_MODEL_KEYS if st["models"].get(k)]
+        named = {n for n, spec in st["proteins"].items()
+                 if spec.get("upload") or spec.get("accession")}
+        unnamed = [n for n in seqs if n not in named]
+        if unnamed and not st["fetch"]:
+            warns.append(
+                f"{len(unnamed)} protein(s) have no structure and lookup is off, so "
+                f"they are scored from sequence alone: {', '.join(unnamed[:4])}"
+                + (" ..." if len(unnamed) > 4 else "")
+            )
+        elif unnamed:
+            warns.append(
+                f"{len(unnamed)} protein(s) will be looked up by sequence checksum in "
+                f"UniProt and fetched from the AlphaFold DB: {', '.join(unnamed[:4])}"
+                + (" ..." if len(unnamed) > 4 else "")
+            )
+        warns.append(
+            f"Structure sub-arm requested ({', '.join(tools)}). A predicted model's "
+            "low-confidence regions protrude by construction, so votes are withheld "
+            "where pLDDT is below 50 unless the gate is turned off."
+            if any(k == "ellipro" for k in tools) else
+            f"Structure sub-arm requested ({', '.join(tools)})."
+        )
     short = [k for k, s in seqs.items() if len(s or "") < 8]
     if short:
         warns.append(f"{len(short)} input sequence(s) are shorter than 8 aa and cannot hold a "
@@ -91,10 +160,125 @@ def preview(params):
 
 def stage_plan(p, n_res=None):
     n = n_res if n_res is not None else n_unique(p)
-    return [{"name": "bcell_scales", "label": f"B-cell propensity scales ({len(p['scales'])})",
-             "work": int(n), "weight": timing.expected_seconds("bcell_scales", n)},
-            {"name": "bcell_merge", "label": "B-cell consensus and candidates",
-             "work": int(n), "weight": timing.expected_seconds("bcell_merge", n)}]
+    plan = [{"name": "bcell_scales", "label": f"B-cell propensity scales ({len(p['scales'])})",
+             "work": int(n), "weight": timing.expected_seconds("bcell_scales", n)}]
+    st = p.get("structure")
+    if st:
+        tools = [k for k in STRUCTURE_MODEL_KEYS if st["models"].get(k)]
+        n_prot = max(1, len(_seqs(p)))
+        plan.append({
+            "name": "bcell_structure",
+            "label": f"Structures and {len(tools)} structure predictor(s)",
+            "work": n_prot,
+            "weight": timing.expected_seconds("bcell_structure", n_prot),
+        })
+    plan.append({"name": "bcell_merge", "label": "B-cell consensus and candidates",
+                 "work": int(n), "weight": timing.expected_seconds("bcell_merge", n)})
+    return plan
+
+
+def _structure_stage(p, seqs, job=None):
+    """Acquire coordinates and run the structure predictors, per protein.
+
+    Returns ``(frames, info, warnings)``. Nothing here is fatal: a protein with
+    no usable structure simply contributes no structure columns, and the arm
+    falls back to what it could always do. The cost of a hard failure would be
+    a whole run lost to one antigen that happens not to be in UniProt.
+    """
+    st = p["structure"]
+    frames, warns = {}, []
+    want = [k for k in STRUCTURE_MODEL_KEYS if st["models"].get(k)]
+
+    avail = bstruct_pred.availability(st["ellipro_jar"], st["discotope_dir"])
+    if "discotope" in want and not avail["discotope"]:
+        # discotope_python can make an unavailable checkout available, so ask
+        # again with it before reporting the tool as missing.
+        avail["discotope"] = bstruct_pred.discotope_status(
+            st["discotope_dir"], st["discotope_python"])
+    usable = [k for k in want if avail[k].available]
+    for k in want:
+        if not avail[k].available:
+            warns.append(f"{avail[k].name}: {avail[k].reason}")
+    if not usable:
+        warns.append(
+            "No structure predictor could be run, so the B-cell arm used the "
+            "sequence sub-arm alone. The sequence scales do not need "
+            "coordinates, so the run is complete, not partial."
+        )
+        return frames, {"requested": want, "ran": [], "proteins": {}}, warns
+
+    cache = os.path.join(config.run_dir(job.id) if job else ".", "structures")
+    os.makedirs(cache, exist_ok=True)
+    info = {"requested": want, "ran": usable, "proteins": {}}
+
+    for prot, seq in seqs.items():
+        spec = st["proteins"].get(prot, {})
+        acq = bstruct.resolve_structure(
+            prot, seq, cache_dir=cache,
+            upload_path=spec.get("upload", ""),
+            accession=spec.get("accession", ""),
+            allow_fetch=st["fetch"],
+        )
+        rec = {"route": acq.route, "accession": acq.accession,
+               "model_version": acq.model_version, "chain": acq.chain_id,
+               "global_plddt": acq.global_plddt, "ran": [], "error": acq.error}
+        warns.extend(acq.warnings)
+        if not acq.ok:
+            if acq.error:
+                warns.append(f"{prot}: {acq.error}")
+            info["proteins"][prot] = rec
+            continue
+        rec["identity"] = acq.alignment.identity
+        rec["seq_coverage"] = acq.alignment.seq_coverage
+
+        ep = dt = None
+        outdir = os.path.join(cache, f"{prot}")
+        if "ellipro" in usable:
+            ep = bstruct_pred.run_ellipro(
+                acq.path, os.path.join(outdir, "ellipro"),
+                jar=st["ellipro_jar"], min_score=st["min_score"],
+                max_dist=st["max_dist"], chains=[acq.chain_id],
+            )
+            if ep.ok:
+                rec["ran"].append("ellipro")
+            else:
+                warns.append(f"{prot}: ElliPro did not run -- {ep.reason}")
+        if "discotope" in usable:
+            dt = bstruct_pred.run_discotope(
+                acq.path, os.path.join(outdir, "discotope"),
+                is_predicted=acq.structure.is_predicted,
+                discotope_dir=st["discotope_dir"],
+                python_exe=st["discotope_python"],
+                threshold=st["threshold"],
+            )
+            if dt.ok:
+                rec["ran"].append("discotope")
+                rec["discotope_score_col"] = dt.score_col
+                if dt.score_col != bstruct_pred.DT_CAL_COL:
+                    warns.append(
+                        f"{prot}: DiscoTope wrote no calibrated score, so its raw "
+                        "score was used. The raw score is not comparable between "
+                        "proteins of different size, so the threshold is only "
+                        "meaningful within this run."
+                    )
+            else:
+                warns.append(f"{prot}: DiscoTope did not run -- {dt.reason}")
+
+        if not rec["ran"]:
+            info["proteins"][prot] = rec
+            continue
+
+        frame = bstruct_pred.structure_residue_frame(acq, ellipro=ep, discotope=dt)
+        disc = bstruct_pred.discontinuous_support(acq, ep) if ep is not None else None
+        if disc is not None and not disc.empty:
+            frame = frame.merge(disc, on="Position", how="left")
+        frames[prot] = frame
+        info["proteins"][prot] = rec
+        if job:
+            job.log(f"{prot}: {acq.route} route, chain {acq.chain_id}, "
+                    f"{', '.join(rec['ran'])} over {len(frame)} residue(s)")
+
+    return frames, info, warns
 
 
 def run(params, job):
@@ -112,8 +296,21 @@ def run(params, job):
 
     job.update("bcell_scales", msg=f"{len(p['scales'])} scales over {n_res:,} residues", state="running")
     job.log(f"{len(seqs)} protein(s), {n_res:,} residues, scales: {', '.join(p['scales'])}")
-    res = consensus_b.analyse(seqs, rules, p["scales"])
     job.finish_stage("bcell_scales", f"{n_res:,} residues scored")
+
+    struct_frames, struct_info = {}, None
+    if p["structure"]:
+        tools = [k for k in STRUCTURE_MODEL_KEYS if p["structure"]["models"].get(k)]
+        job.update("bcell_structure",
+                   msg=f"coordinates and {len(tools)} predictor(s)", state="running")
+        struct_frames, struct_info, sw = _structure_stage(p, seqs, job)
+        warns += sw
+        job.finish_stage(
+            "bcell_structure",
+            f"{len(struct_frames)} of {len(seqs)} protein(s) scored from structure"
+            if struct_frames else "no structure scored; sequence sub-arm only")
+
+    res = consensus_b.analyse(seqs, rules, p["scales"], struct=struct_frames or None)
 
     job.update("bcell_merge", msg="agreement, candidates, clustering", state="running")
     pep, cands, residues = res["peptides"], res["candidates"], res["residues"]
@@ -144,7 +341,7 @@ def run(params, job):
 
     info = {"mode": p["mode"], "lengths": None, "alleles": [], "models": p["scales"],
             "proteins": list(seqs), "residues": n_res, "input_chars": len(p["text"]),
-            "structure": bool(p.get("structure")), "sub_arms": ["sequence"]}
+            "structure": struct_info, "sub_arms": res.get("sub_arms", ["sequence"])}
     details = {"job": job.id, "mhc_class": MHC_CLASS, "arm": consensus_b.ARM,
                "preset": p["preset"], "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
                "input": info, "rules": rules, "tools": res["tools"], "funnel": res["funnel"],
@@ -156,6 +353,7 @@ def run(params, job):
     out["details_json"] = dpath
 
     out["consensus"] = {"rules": rules, "funnel": res["funnel"], "panel": [], "curve": [],
+                        "sub_arms": res.get("sub_arms", ["sequence"]), "structure": struct_info,
                         "suggestions": _suggestions(res, rules), "tools": res["tools"],
                         "coverage_metric": res["coverage_metric"], "population": None,
                         "headline": {"candidates": int(len(cands)), "regions": int(len(cands)),
@@ -166,6 +364,7 @@ def run(params, job):
         "peptides": int(len(pep)), "pairs": int(len(residues)),
         "pairs_passed": int(residues["B_Flagged"].sum()) if "B_Flagged" in residues else 0,
         "peptides_passed": int(len(pep)), "residues": n_res,
+        "concordant": int(residues["B_Concordant"].sum()) if "B_Concordant" in residues else 0,
         "seconds": round(time.time() - t0, 1), "warnings": list(dict.fromkeys(warns)),
         "failed_models": [], "chained": False}}
     job.log(f"B-cell arm done in {time.time() - t0:.1f}s: {len(pep)} peptide(s), {len(cands)} candidate(s)")

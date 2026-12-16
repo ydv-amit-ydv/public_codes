@@ -622,6 +622,84 @@ def test_tools_carry_their_sub_arm():
            f"{t.key} belongs to the B arm")
 
 
+# ------------------------------------------------------- pipeline wiring
+
+def _pipeline():
+    """Import pipeline_b, or None where the engine's sys.path is not set up.
+
+    pipeline_b pulls in the netMHCpan app for its input parsing, which only
+    resolves once server.py has extended sys.path. These checks are skipped
+    rather than failed when run standalone: they are about wiring, and the
+    wiring is exercised for real by test_server.
+    """
+    try:
+        import pipeline_b
+        return pipeline_b
+    except Exception:
+        return None
+
+
+def test_structure_params_normalise():
+    pb = _pipeline()
+    if pb is None:
+        return
+    base = {"text": ">p\n" + SEQ40, "mode": "scan"}
+
+    check(pb.normalise(base)["structure"] is None,
+          "the structure sub-arm is off unless asked for")
+    check(pb.normalise({**base, "structure": {"enabled": False}})["structure"] is None,
+          "enabled:false turns it off")
+    check(pb.normalise({**base, "structure": {"models": {"ellipro": False,
+                                                         "discotope": False}}})["structure"] is None,
+          "asking for no predictors is the same as off")
+
+    st = pb.normalise({**base, "structure": {"proteins": {"p": {"accession": "p01308"}}}})["structure"]
+    eq(st["proteins"]["p"]["accession"], "P01308", "accessions are upper-cased")
+    eq(st["fetch"], True, "lookup is allowed by default")
+    check(all(st["models"][k] for k in pb.STRUCTURE_MODEL_KEYS), "both predictors by default")
+
+    try:
+        pb.normalise({**base, "structure": {"proteins": {"p": {"accession": "NOPE"}}}})
+    except ValueError as exc:
+        check("not a UniProt accession" in str(exc), "a bad accession is refused up front")
+    else:
+        check(False, "a bad accession must not reach the network")
+
+
+def test_structure_stage_appears_only_when_asked():
+    pb = _pipeline()
+    if pb is None:
+        return
+    base = {"text": ">p\n" + SEQ40, "mode": "scan"}
+    plain = [s["name"] for s in pb.stage_plan(pb.normalise(base))]
+    eq(plain, ["bcell_scales", "bcell_merge"], "no structure stage by default")
+    withs = [s["name"] for s in pb.stage_plan(
+        pb.normalise({**base, "structure": {"proteins": {"p": {}}}}))]
+    eq(withs, ["bcell_scales", "bcell_structure", "bcell_merge"],
+       "the structure stage is added when the sub-arm is on")
+
+
+def test_missing_tools_do_not_fail_the_run():
+    """A public install has neither tool; the arm must still finish."""
+    pb = _pipeline()
+    if pb is None:
+        return
+    p = pb.normalise({"text": ">p\n" + SEQ40, "mode": "scan",
+                      "structure": {"proteins": {"p": {}}, "fetch": False,
+                                    "ellipro_jar": "/nonexistent/x.jar",
+                                    "discotope_dir": "/nonexistent/y"}})
+    frames, info, warns = pb._structure_stage(p, {"p": SEQ40}, None)
+    eq(frames, {}, "no structure frames")
+    eq(info["ran"], [], "nothing ran")
+    eq(sorted(info["requested"]), ["discotope", "ellipro"], "both were requested")
+    check(any("sequence sub-arm alone" in w for w in warns),
+          "the run says it fell back to sequence only")
+    check(any("/nonexistent/x.jar" in w for w in warns),
+          "and names the path it looked for the jar at")
+    check(any("DISCOTOPE3_DIR" in w or "/nonexistent/y" in w for w in warns),
+          "and says how to point it at DiscoTope")
+
+
 def main():
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

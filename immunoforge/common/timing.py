@@ -13,7 +13,7 @@ DEFAULT = {"netmhcpan": (3.4e-3, 5), "mixmhcpred": (2e-5, 2), "prime": (3e-5, 3)
            "netctlpan": (3e-4, 10), "netchop": (1e-4, 15), "bigmhc_el": (2e-2, 30), "bigmhc_im": (2e-2, 30),
            "netmhciipan": (2e-3, 10), "mixmhc2pred": (2e-5, 2), "cd4episcore": (3e-3, 10), "tlimmuno2": (9e-4, 20), "immuscope": (4.5e-3, 8), "merge": (2e-6, 5), "host": (2e-3, 8), "regions": (0, 10),
            # B-cell arm: pure arithmetic over residues, so both stages are near-instant
-           "bcell_scales": (3e-6, 1), "bcell_merge": (6e-6, 1)}
+           "bcell_scales": (3e-6, 1), "bcell_merge": (6e-6, 1), "bcell_structure": (20.0, 1)}
 GATE = 0.03        # share of the pairs BigMHC gets after the funnel (a guess until a run teaches it)
 
 

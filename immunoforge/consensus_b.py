@@ -521,9 +521,12 @@ def _fill_contract(pep):
     return pep
 
 
-def analyse(seqs, rules, keys=None):
-    """seqs: {protein: sequence}. -> the arm's result dict, shaped like consensus.analyse."""
-    res, notes = residue_table(seqs, rules, keys)
+def analyse(seqs, rules, keys=None, struct=None):
+    """seqs: {protein: sequence}. -> the arm's result dict, shaped like consensus.analyse.
+
+    ``struct`` is optional per-protein structure data; see `residue_table`.
+    """
+    res, notes = residue_table(seqs, rules, keys, struct=struct)
     pep = candidate_peptides(res, seqs, rules)
     if not pep.empty:
         pep = rank(pep, rules)
@@ -542,9 +545,11 @@ def analyse(seqs, rules, keys=None):
     cands = pep[pep["Is_Representative"].astype(bool)].reset_index(drop=True) if not pep.empty else pep.copy()
     tools_run = [{"key": t.key, "label": t.label, "col": t.col, "group": t.group,
                   "sub_arm": SUB_ARM.get(t.key, "sequence")}
-                 for t in TOOLS_B if t.col in res.columns]
+                 for t in TOOLS_B
+                 if t.col in res.columns and res[t.col].notna().any()]
+    sub_arms = sorted({t["sub_arm"] for t in tools_run})
     return {"residues": res, "peptides": pep, "candidates": cands, "tools": tools_run,
-            "notes": notes, "funnel": funnel(res, pep, rules),
+            "notes": notes, "funnel": funnel(res, pep, rules), "sub_arms": sub_arms,
             "coverage_metric": "none: a B-cell epitope is not allele-restricted"}
 
 
@@ -553,9 +558,24 @@ def funnel(res, pep, rules):
     n_res = int(len(res))
     steps = [("Residues scored", n_res)]
     if n_res:
+        # The sequence sub-arm's own count, not the combined flag: this step is
+        # "what the scales said", and reporting the union here would credit the
+        # scales with residues only the structure predictors flagged.
         steps.append((f"... above threshold in at least "
                       f"{rules['b_min_agree']} of {int(res['B_Scales_Run'].max())} scales",
+                      int(res["B_Seq_Flagged"].sum())))
+    if n_res and "B_Struct_Run" in res and int(res["B_Struct_Run"].max()) > 0:
+        n_struct = int(res["B_Struct_Run"].max())
+        steps.append((f"... above threshold in at least "
+                      f"{rules.get('b_struct_min_agree', 'any')} of {n_struct} "
+                      f"structure predictor(s)", int(res["B_Struct_Flagged"].sum())))
+        if int(res["B_Struct_Gated"].sum()):
+            steps.append(("... votes withheld where the model places the residue "
+                          "with pLDDT < 50", -int(res["B_Struct_Gated"].sum())))
+        steps.append((f"... flagged by {rules.get('b_require', 'any')} of the two sub-arms",
                       int(res["B_Flagged"].sum())))
+        steps.append(("... where sequence and structure concur",
+                      int(res["B_Concordant"].sum())))
     steps.append((f"... in runs of {rules['b_min_length']}-{rules['b_max_length']} aa", int(len(pep))))
     if not pep.empty:
         steps.append(("Candidates after clustering", int(pep["Is_Representative"].sum())))
