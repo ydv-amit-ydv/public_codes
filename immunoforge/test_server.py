@@ -324,7 +324,21 @@ assert r["rows"][0]["allele"] == "HLA-A*02:01"
 h = c.post("/api/health/netmhcpan").get_json(); assert h["ok"], h
 h = c.post("/api/health/netmhcpan?deep=1").get_json(); assert h["ok"], h
 h = c.post("/api/health/bigmhc").get_json()
-assert not h["ok"] and any("imports" in k["name"] for k in h["checks"])   # stub env has no torch: must say so
+# BigMHC needs torch. Whether this machine has it is not the test's business:
+# what matters is that the health check reports the truth either way. Asserting
+# "no torch" here made the suite fail the moment torch was installed for an
+# unrelated reason, which is the test being wrong, not the server.
+try:
+    import torch  # noqa: F401
+    _has_torch = True
+except Exception:
+    _has_torch = False
+_imports = [k for k in h["checks"] if "imports" in k["name"]]
+assert _imports, h                                   # the check must always be reported
+if _has_torch:
+    assert _imports[0]["ok"], h                      # present: the check passes
+else:
+    assert not h["ok"] and not _imports[0]["ok"], h   # absent: it must say so
 
 # edit on the fly: break the path, the very next request reports it; fix it, it works again
 broken = json.loads(json.dumps(settings)); broken["models"]["bigmhc"]["home"] = "/nonexistent"

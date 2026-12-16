@@ -50,11 +50,44 @@ TOOLS_B = [
     consensus.Tool(s.key, s.label, s.column, GROUP, "score", "high", False, MHC_CLASS)
     for s in scales.SCALES
 ]
+#: Structure-route tools. Each is a per-residue score with its own epitope
+#: threshold, so they enter the residue grain exactly as the scales do -- the
+#: difference is the sub-arm they belong to, and that they need coordinates.
+#:
+#: ``thr_rule`` names the rule that carries the threshold, so a user can move it
+#: without editing code. The defaults are each tool's own published default:
+#: 0.5 for ElliPro's protrusion score, 0.90 for DiscoTope's calibrated score
+#: ("moderate", and the value its own CLI defaults to).
+STRUCT_SPECS = (
+    {"key": "ELLIPRO",   "label": "ElliPro (protrusion index)",
+     "column": "ElliPro_Residue_Score", "thr_rule": "b_ellipro_min"},
+    {"key": "DISCOTOPE", "label": "DiscoTope-3.0",
+     "column": "DiscoTope_Score",       "thr_rule": "b_discotope_min"},
+)
+
+STRUCT_TOOLS = [
+    consensus.Tool(d["key"], d["label"], d["column"], GROUP, "score", "high", False, MHC_CLASS)
+    for d in STRUCT_SPECS
+]
+STRUCT_BY_KEY = {d["key"]: d for d in STRUCT_SPECS}
+SEQ_TOOLS = list(TOOLS_B)
+TOOLS_B = TOOLS_B + STRUCT_TOOLS
+
 SUB_ARM = {s.key: "sequence" for s in scales.SCALES}
+SUB_ARM.update({d["key"]: "structure" for d in STRUCT_SPECS})
 TOOL_BY_KEY = {t.key: t for t in TOOLS_B}
 
+#: How the two sub-arms combine into one flag. They are deliberately not pooled
+#: into a single vote count: four sequence scales and two structure predictors
+#: answer different questions from different evidence, and a majority across the
+#: pool would let either side outvote the other by arithmetic rather than
+#: agreement (DESIGN_BCELL.md section 5).
+REQUIRE_MODES = ("any", "both", "sequence", "structure")
+
 RULE_FIELDS = ("b_min_agree", "b_min_length", "b_max_length", "b_trim_to", "b_smooth",
-               "collapse", "overlap_fraction", "rank_weights", "b_require_scales")
+               "collapse", "overlap_fraction", "rank_weights", "b_require_scales",
+               "b_struct_min_agree", "b_require", "b_plddt_gate", "b_ellipro_min",
+               "b_discotope_min")
 
 DEFAULT_WEIGHTS = {"agreement": 0.35, "strength": 0.35, "accessibility": 0.20, "synthesis": 0.10}
 
@@ -69,7 +102,10 @@ PRESETS = {
 def default_rules(**over):
     r = {"b_min_agree": "majority", "b_min_length": 8, "b_max_length": 25, "b_trim_to": 15,
          "b_smooth": 0, "collapse": True, "overlap_fraction": 0.7,
-         "rank_weights": dict(DEFAULT_WEIGHTS), "b_require_scales": None}
+         "rank_weights": dict(DEFAULT_WEIGHTS), "b_require_scales": None,
+         # structure sub-arm
+         "b_struct_min_agree": "any", "b_require": "any",
+         "b_plddt_gate": True, "b_ellipro_min": 0.5, "b_discotope_min": 0.90}
     r.update({k: v for k, v in over.items() if k in RULE_FIELDS and v is not None})
     return r
 
@@ -83,6 +119,8 @@ def resolve_rules(preset="balanced", overrides=None):
     r["rank_weights"] = {k: v / tot for k, v in w.items()}          # always sums to 1
     r["b_min_length"] = max(1, int(r["b_min_length"]))
     r["b_max_length"] = max(r["b_min_length"], int(r["b_max_length"]))
+    if r.get("b_require") not in REQUIRE_MODES:
+        r["b_require"] = "any"
     return r
 
 
@@ -96,13 +134,28 @@ def _smooth(x, w):
     return s.rolling(int(w), center=True, min_periods=1).mean().to_numpy()
 
 
-def residue_table(seqs, rules, keys=None):
-    """One row per residue of every input sequence, with each scale's profile and vote.
+def residue_table(seqs, rules, keys=None, struct=None):
+    """One row per residue of every input sequence, with each predictor's score and vote.
 
     This is the B arm's finest grain, and the analogue of the T arms' pair
     table: there the unit is peptide x allele, here it is residue x predictor.
+
+    ``struct`` is optional: ``{protein: DataFrame}`` carrying ``Position`` and
+    whatever the structure predictors produced for that protein, as
+    `bcell_struct_predictors` normalises them. Proteins with no structure keep
+    their sequence scores and simply have no structure columns -- a run may
+    have coordinates for one antigen and not another, and that is reported
+    rather than treated as an error.
+
+    The two sub-arms are counted separately and then combined (``b_require``).
+    Pooling them into one vote would let four sequence scales outvote two
+    structure predictors, or the reverse, by arithmetic rather than agreement;
+    they answer different questions from different evidence, and the useful
+    signal is whether they *concur*, which only survives if they are counted
+    apart.
     """
     keys = list(keys or [s.key for s in scales.SCALES])
+    struct = struct or {}
     rows = []
     notes = []
     if scales.EMINI_TABLE_UNVERIFIED and "EMINI" in keys:
@@ -133,17 +186,136 @@ def residue_table(seqs, rules, keys=None):
         d["B_Scales_Above"] = above
         d["B_Scales_Run"] = run
         d["Partial_Window"] = partial
-        rows.append(pd.DataFrame(d))
+        df = pd.DataFrame(d)
+
+        sdf = struct.get(prot)
+        if sdf is not None and len(sdf):
+            keep = [c for c in sdf.columns if c != "Protein"]
+            df = df.merge(sdf[keep].drop_duplicates("Position"), on="Position", how="left")
+        rows.append(df)
 
     if not rows:
-        return pd.DataFrame(columns=["Protein", "Position", "Residue", "B_Scales_Above", "B_Scales_Run"]), notes
+        empty = pd.DataFrame(columns=["Protein", "Position", "Residue",
+                                      "B_Scales_Above", "B_Scales_Run"])
+        return empty, notes
     res = pd.concat(rows, ignore_index=True)
+
+    # ---- sequence sub-arm
     need = consensus._need(rules["b_min_agree"], res["B_Scales_Run"])
-    res["B_Flagged"] = (res["B_Scales_Above"] >= need).fillna(False)
+    res["B_Seq_Flagged"] = (res["B_Scales_Above"] >= need).fillna(False)
     if rules.get("b_require_scales"):
         for k in rules["b_require_scales"]:
             if f"Vote_{k}" in res:
-                res["B_Flagged"] &= res[f"Vote_{k}"].astype(bool)
+                res["B_Seq_Flagged"] &= res[f"Vote_{k}"].astype(bool)
+
+    # ---- structure sub-arm
+    res, struct_notes = _structure_votes(res, rules)
+    notes.extend(struct_notes)
+
+    # ---- combine
+    seq_ok = res["B_Seq_Flagged"].astype(bool)
+    st_ok = res["B_Struct_Flagged"].astype(bool)
+    has_struct = res["B_Struct_Run"] > 0
+    mode = rules.get("b_require", "any")
+    if mode == "sequence":
+        flagged = seq_ok
+    elif mode == "structure":
+        flagged = st_ok & has_struct
+    elif mode == "both":
+        # Where no structure ran there is nothing to agree with, so "both"
+        # cannot be satisfied and must not be silently relaxed to "sequence".
+        flagged = seq_ok & st_ok & has_struct
+    else:
+        flagged = seq_ok | (st_ok & has_struct)
+    res["B_Flagged"] = flagged.fillna(False)
+
+    # Concordance is only meaningful where both sub-arms actually ran.
+    res["B_Concordant"] = (seq_ok & st_ok & has_struct).fillna(False)
+    res["B_Sub_Arms"] = (
+        seq_ok.astype(int) + (st_ok & has_struct).astype(int)
+    )
+    return res, notes
+
+
+def _structure_votes(res, rules):
+    """Threshold the structure predictors and count their agreement.
+
+    Two things happen here that do not happen on the sequence side.
+
+    First, pLDDT gating. ElliPro scores protrusion from an ellipsoid fit, and a
+    predicted model draws its low-confidence regions as extended ribbons, which
+    protrude maximally by construction. On a real AlphaFold model of human
+    proinsulin, ElliPro's top-scoring linear epitope had 36 of its 39 residues
+    below pLDDT 50 -- the model's own statement that it cannot place them. So
+    where the model does not believe its coordinates, the structure vote is
+    withheld: the score is still reported, and ``B_Struct_Gated`` says the vote
+    was suppressed rather than failed. Turn it off with ``b_plddt_gate`` only
+    when the structure is experimental or the low-confidence call is itself
+    under test.
+
+    Second, DiscoTope's own epitope call is preferred where it is present.
+    ``calibrated_score`` is comparable across proteins and the raw score is not,
+    and DiscoTope writes the call it made against whichever it used; trusting
+    that beats re-thresholding a number whose scale we may have guessed.
+    """
+    notes = []
+    n = len(res)
+    above = np.zeros(n, int)
+    ran = np.zeros(n, int)
+
+    gate = bool(rules.get("b_plddt_gate", True))
+    low = (res["Low_Confidence"].fillna(False).astype(bool).to_numpy()
+           if "Low_Confidence" in res.columns else np.zeros(n, bool))
+    gated_any = np.zeros(n, bool)
+
+    for spec in STRUCT_SPECS:
+        key, col = spec["key"], spec["column"]
+        if col not in res.columns:
+            continue
+        vals = pd.to_numeric(res[col], errors="coerce").to_numpy(float)
+        if not np.isfinite(vals).any():
+            continue
+        thr = float(rules.get(spec["thr_rule"], 0.5))
+        res[f"Thr_{key}"] = thr
+
+        if key == "DISCOTOPE" and "DiscoTope_Epitope" in res.columns:
+            called = res["DiscoTope_Epitope"].fillna(False).astype(bool).to_numpy()
+            yes = np.where(np.isfinite(vals), called, False)
+        else:
+            yes = np.where(np.isfinite(vals), vals >= thr, False)
+
+        present = np.isfinite(vals)
+        if gate:
+            suppressed = yes & low
+            gated_any |= suppressed
+            yes = yes & ~low
+
+        res[f"Vote_{key}"] = yes.astype(int)
+        above += yes.astype(int)
+        ran += present.astype(int)
+
+    res["B_Struct_Above"] = above
+    res["B_Struct_Run"] = ran
+    res["B_Struct_Gated"] = gated_any
+
+    if ran.max() if n else 0:
+        need = consensus._need(rules.get("b_struct_min_agree", "any"),
+                               pd.Series(ran, index=res.index))
+        res["B_Struct_Flagged"] = (
+            (pd.Series(above, index=res.index) >= need) & (pd.Series(ran, index=res.index) > 0)
+        ).fillna(False)
+    else:
+        res["B_Struct_Flagged"] = pd.Series(False, index=res.index)
+
+    if gate and gated_any.any():
+        notes.append(
+            f"pLDDT gate: {int(gated_any.sum())} residue(s) scored above a "
+            "structure predictor's threshold but sit in regions the model "
+            "places with pLDDT < 50, so their structure vote was withheld. "
+            "Surface-geometry predictors score protrusion, and a low-confidence "
+            "region is drawn as an extended loop, so it protrudes for a reason "
+            "that is not biology."
+        )
     return res, notes
 
 
