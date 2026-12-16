@@ -814,8 +814,14 @@ const HELP = {
  sim_res: "How finely the result is sampled for the plot and the CSV. The integrator is adaptive, so this changes the <b>size of the output</b>, not the accuracy. One step is 8 h internally, as in C-ImmSim.",
  sim_repl: "Tick for a live pathogen or a replicating vaccine: the antigen multiplies in vivo rather than only decaying.",
  mode: "<b>Cut a protein</b>: every window of the sizes you tick is predicted (identical windows are predicted once). <b>Peptides as given</b>: one peptide per line, used exactly. <b>Many peptides, cut each</b>: give any number of peptides and every one is cut into all the sizes you tick that fit inside it, so a 20-mer from the literature becomes its 9-mers, 10-mers and so on; each window keeps the name of the peptide it came from and its offset in it, and a peptide shorter than every chosen size is used whole. NetCTLpan and NetChop need to know where a peptide sits in a longer sequence, because cleavage depends on the residues around it. They are therefore switched off for <b>Peptides as given</b>, whose peptides carry no position, but they <b>do</b> run for <b>Many peptides, cut each</b>, where every window is scored against the parent peptide it was cut from. The flanks there are short, so each window is reported with how many real residues it had on either side (<code>Flank_N</code>, <code>Flank_C</code>) and whether the bond NetChop scores had anything downstream of it at all (<code>Cterm_Context</code>: full, partial, or none). A window flush with its parent's end scores against the network's padding rather than a sequence, so treat &quot;none&quot; as missing rather than low.",
- arms: "<b>MHC class I</b> peptides are shown to CD8 (killer) T cells, <b>class II</b> peptides to CD4 (helper) T cells, and the <b>B-cell</b> arm predicts linear epitopes that antibody binds directly, with no MHC and no allele. The two T-cell arms are on by default; where candidates of several arms overlap, the region is labelled <b>CTL+HTL</b>, <b>CTL+HTL+B</b> and so on, and regions are ranked by how many arms reach them.",
+ arms: "<b>MHC class I</b> peptides are shown to CD8 (killer) T cells, <b>class II</b> peptides to CD4 (helper) T cells, and the <b>B-cell</b> arm predicts epitopes that antibody binds directly, with no MHC and no allele &mdash; linear ones from sequence, and with a structure, conformational patches too. The two T-cell arms are on by default; where candidates of several arms overlap, the region is labelled <b>CTL+HTL</b>, <b>CTL+HTL+B</b> and so on, and regions are ranked by how many arms reach them.",
  b_models: "Four published propensity scales, each a value per amino acid averaged along the sequence: <b>Parker</b> (hydrophilicity), <b>Emini</b> (surface accessibility), <b>Karplus-Schulz</b> (backbone flexibility) and <b>Kolaskar-Tongaonkar</b> (antigenic propensity, fitted to known epitopes). They ship with the engine and need nothing installed. Each is weak on its own, which is why they vote together.",
+ b_structure: "The four scales read sequence alone, so they can only find <b>linear</b> epitopes. Turning this on adds a second sub-arm that reads a 3D structure: <b>ElliPro</b> (protrusion from an ellipsoid fit, which also yields conformational patches) and <b>DiscoTope-3.0</b> (inverse-folding embeddings and a 100-model XGBoost ensemble). Both are separate programs and may not be installed; if neither can run, the arm falls back to the scales and says so rather than failing. The structure is found by whichever route you give: an upload, an accession, or the pasted sequence&rsquo;s own checksum looked up in UniProt.",
+ b_fetch: "With this on, the pasted sequence is checksummed and looked up in UniProt, and the matching AlphaFold model is downloaded. The checksum covers the <b>whole</b> sequence, so a mature chain will not match its own precursor entry &mdash; one cleaved signal peptide is enough to miss. When that happens, give the precursor&rsquo;s accession instead: either way the model is aligned to what you pasted and the numbering offset is carried, so a mature chain is scored correctly. Two network calls, to UniProt and to the EBI; turn this off to keep the run offline.",
+ b_plddt_gate: "AlphaFold reports a per-residue confidence, pLDDT, and calls anything below 50 unplaceable. Those regions are drawn as extended, floppy ribbons &mdash; and ElliPro scores <b>protrusion</b>, so they protrude maximally by construction and come back as top hits for a reason that is not biology. With the gate on, a structure vote is withheld where the model does not believe its own coordinates; the score is still reported and the residue is marked, so nothing is hidden. On a confident model it changes nothing at all: on the AlphaFold model of hen egg lysozyme (mean pLDDT 98) the results are identical with it on and off. Turn it off for an experimental structure, where the B-factor column is not pLDDT.",
+ b_require: "How the two sub-arms combine. They are counted separately and never pooled into one tally: four sequence scales and two structure predictors answer different questions from different evidence, and a majority across the pool would let either side outvote the other by arithmetic rather than agreement. <b>Either</b> is the widest. <b>Both</b> is the most selective and the most interesting &mdash; on hen egg lysozyme the concordant set covered a fifth of the protein and held five of the eight mapped antibody contact residues. Note that <b>Both</b> yields nothing for a protein with no structure, by design: there is nothing for the scales to agree with, and relaxing it would label sequence-only results as agreed.",
+ m_ellipro: "Approximates the protein by an ellipsoid and scores each residue by how far it protrudes. Neighbouring high-scoring residues are clustered into <b>conformational</b> patches; runs that happen to be contiguous in sequence are also reported as linear epitopes and enter as candidates directly. Geometry, not immunogenicity &mdash; and on a predicted model its top hits track the model&rsquo;s own uncertainty, which is what the pLDDT gate is for. Needs Java and the IEDB JAR.",
+ m_discotope: "Embeds each residue with ESM-IF1, an inverse-folding model, then scores it with an ensemble of 100 XGBoost models. It reads the fold rather than the sequence, and is trained on epitope data rather than computed from geometry, so it is the strongest single B-cell predictor here. The heaviest tool in the engine: PyTorch plus about 1.7&nbsp;GB of weights, so it is absent from most installations.",
  b_min_agree: "How many scales must put a residue above their own threshold before it counts. Each scale has its own cut-off: Parker and Kolaskar-Tongaonkar use this protein\'s own mean (Kolaskar never below 1.0), Emini and Karplus-Schulz use 1.0, the value of an average residue. Note that all four track surface exposure, so they agree far more often than four independent predictors would: a majority here is weaker evidence than a majority on a T-cell arm.",
  b_length: "Runs of flagged residues become candidate peptides. A run shorter than the minimum is extended symmetrically if the protein allows it; a run longer than the maximum is split into overlapping windows, because a long flagged stretch is not one epitope and cannot be synthesised as one. Linear B-cell epitopes are typically 12-20 residues.",
  sizes1: "Peptide lengths cut from the protein. All lengths the models accept are ticked: 8-14 for class I (most epitopes are 9-10). Fewer sizes = faster.",
@@ -924,7 +930,7 @@ const ARMS = {
  // The B-cell arm has no alleles, no fragment sizes, no funnel and no per-tool filters:
  // it scores residues, not peptide x allele pairs. kind:"bcell" makes buildArms give it
  // its own body instead of the allele-based one.
- 3: {title: "B cell", tag: "B", who: "antibody (linear epitopes)", kind: "bcell", sizes: [], models: [
+ 3: {title: "B cell", tag: "B", who: "antibody epitopes", kind: "bcell", sizes: [], models: [
       ["parker", "Parker", "hydrophilicity", null], ["emini", "Emini", "surface accessibility", null],
       ["ks", "Karplus-Schulz", "backbone flexibility", null], ["kt", "Kolaskar-Tongaonkar", "antigenic propensity", null]]}
 };
@@ -943,6 +949,7 @@ let POP = null;
 for (const c of [1, 2, "s1", "s2"]) { const s = store.get("alleles" + c); if (s) { try { SELS[c] = JSON.parse(s) } catch(e){} } }
 const mode = () => document.querySelector("input[name=mode]:checked").value;
 
+let BSTRUCT_UPLOAD = "";
 function bcellBody(){
   const A = ARMS[3];
   const models = A.models.map(([k, name, what]) =>
@@ -958,8 +965,34 @@ function bcellBody(){
     <div class="sub">Epitope length ${Q("b_length")}</div>
     <div class="grid2"><span>Shortest (aa)</span><input type="number" id="b_min_length" value="8" min="4" max="40" step="1">
      <span>Longest (aa)</span><input type="number" id="b_max_length" value="25" min="4" max="60" step="1"></div>
-    <div class="box sm" style="margin-top:8px">These are <b>linear</b> epitopes, predicted from sequence alone. Most neutralising
-     antibodies bind <b>conformational</b> epitopes, which no sequence-only method can see &mdash; those need a 3D structure.
+    <div class="sub">From a 3D structure ${Q("b_structure")}</div>
+    <label class="i"><input type="checkbox" id="b_struct_on"> <b>Also predict from structure</b>
+      <span class="muted sm">ElliPro and DiscoTope-3.0, counted as their own sub-arm</span></label>
+    <div id="b_struct_box" style="display:none;margin:4px 0 0 20px">
+      <label class="i"><span class="dot" style="background:#3c3"></span><input type="checkbox" id="m_ellipro" checked> <b>ElliPro</b>
+        <span class="muted sm">protrusion index; also gives conformational patches</span>${Q("m_ellipro")}</label>
+      <label class="i"><span class="dot" style="background:#3c3"></span><input type="checkbox" id="m_discotope" checked> <b>DiscoTope-3.0</b>
+        <span class="muted sm">inverse-folding embeddings; needs PyTorch and 1.7&nbsp;GB of weights</span>${Q("m_discotope")}</label>
+      <div class="grid2" style="margin-top:6px">
+        <span>UniProt accession</span><input type="text" id="b_accession" placeholder="e.g. P00698 &mdash; blank to look up by sequence" style="width:100%">
+        <span>Or upload a structure</span><input type="file" id="b_upload" accept=".pdb,.cif,.ent,.mmcif">
+      </div>
+      <label class="i" style="margin-top:6px"><input type="checkbox" id="b_fetch" checked> Look the sequence up in UniProt and fetch its AlphaFold model${Q("b_fetch")}</label>
+      <label class="i"><input type="checkbox" id="b_plddt_gate" checked> Withhold structure votes where the model&rsquo;s pLDDT is below 50${Q("b_plddt_gate")}</label>
+      <div class="sub">Sub-arm agreement ${Q("b_require")}</div>
+      <select id="b_require" style="width:100%">
+        <option value="any" selected>Either sub-arm flags the residue (recommended)</option>
+        <option value="both">Both must agree &mdash; fewer, better-supported residues</option>
+        <option value="sequence">Sequence scales only</option>
+        <option value="structure">Structure predictors only</option></select>
+      <div class="box sm" style="margin-top:8px">A predicted model&rsquo;s low-confidence regions are drawn as extended, floppy ribbons,
+       and ElliPro scores <b>protrusion</b> &mdash; so they protrude by construction and tend to come back as top hits for a reason that is
+       not biology. On the real AlphaFold model of human proinsulin, ElliPro&rsquo;s best linear epitope had 36 of its 39 residues below
+       pLDDT&nbsp;50. Leave the gate on unless the structure is experimental.</div>
+    </div>
+    <div class="box sm" style="margin-top:8px">The four scales above read <b>sequence</b> alone and find only <b>linear</b> epitopes.
+     Most neutralising antibodies bind <b>conformational</b> epitopes, which needs the structure sub-arm &mdash; and even then a
+     conformational patch is reported as annotation, not as a peptide, because its residues are contiguous in space and not in sequence.
      All four scales track surface exposure, so they agree far more often than four independent predictors would: treat
      &ldquo;majority&rdquo; here as weaker evidence than the same word on the T-cell arms.</div>
     <div class="bad sm" id="nr3"></div>
@@ -1007,6 +1040,31 @@ function buildArms(){
   $("arm3").classList.toggle("off", !$("en3").checked);
   document.querySelectorAll("#arm3 input[type=checkbox][id^=m_]").forEach(b => b.onchange = queuePreview);
   ["b_min_agree", "b_min_length", "b_max_length"].forEach(k => { $(k).onchange = queuePreview; $(k).oninput = queuePreview; });
+  $("b_struct_on").onchange = () => {
+    $("b_struct_box").style.display = $("b_struct_on").checked ? "" : "none";
+    queuePreview();
+  };
+  ["b_require", "b_fetch", "b_plddt_gate", "b_accession", "m_ellipro", "m_discotope"]
+    .forEach(k => { const e = $(k); if (e) { e.onchange = queuePreview; } });
+  $("b_upload").onchange = async () => {
+    const f = $("b_upload").files[0];
+    BSTRUCT_UPLOAD = "";
+    if (!f) { queuePreview(); return; }
+    const fd = new FormData(); fd.append("file", f);
+    try {
+      const r = await fetch("/api/structure/upload", {method: "POST", body: fd});
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "upload failed");
+      BSTRUCT_UPLOAD = j.path;
+      // An uploaded file is the user saying exactly what to score, so the
+      // lookup that would override it is turned off rather than left to race.
+      $("b_fetch").checked = false;
+    } catch (e) {
+      alert("Could not upload the structure: " + e.message);
+      $("b_upload").value = "";
+    }
+    queuePreview();
+  };
   $("iedb_mask").onchange = () => { $("iedb_pos").style.display = $("iedb_mask").value == "custom" ? "" : "none"; queuePreview(); };
   $("iedb_pos").oninput = queuePreview; $("nii_version").onchange = queuePreview;
   document.querySelectorAll("#filters input").forEach(i => i.oninput = queuePreview);
@@ -1169,6 +1227,20 @@ function bcellParams(){
   const a = {enabled: $("en3").checked, models: {}};
   ARMS[3].models.forEach(([k]) => a.models[k] = $("m_" + k).checked);
   a.rules = {b_min_agree: $("b_min_agree").value, b_min_length: n("b_min_length"), b_max_length: n("b_max_length")};
+  if ($("b_struct_on").checked) {
+    a.rules.b_require = $("b_require").value;
+    a.rules.b_plddt_gate = $("b_plddt_gate").checked;
+    a.structure = {
+      enabled: true,
+      fetch: $("b_fetch").checked,
+      models: {ellipro: $("m_ellipro").checked, discotope: $("m_discotope").checked},
+      // One accession or upload applies to every protein in the box. Scanning
+      // several antigens against one structure is not a thing, so the server
+      // keys them by protein name and the form fills in the single name it has.
+      accession: ($("b_accession").value || "").trim().toUpperCase(),
+      upload: (BSTRUCT_UPLOAD || "")
+    };
+  }
   return a;
 }
 function armParams(c){
@@ -1337,8 +1409,8 @@ function stopPolling(msg){
 let REPORT = null, MAIN = "regions", SUB = "candidates", DATA = null, TABLE = "regions", sortKey = null, sortDir = 1;
 const CACHE = {};
 const ARM_TAG = {"1": "CTL", "2": "HTL", "3": "B"};
-const ARM_TAB = {"1": "CTL \u00b7 class I peptides", "2": "HTL \u00b7 class II peptides", "3": "B cell \u00b7 linear epitopes"};
-const ARM_LONG = {"1": "CTL \u00b7 MHC class I", "2": "HTL \u00b7 MHC class II", "3": "B cell \u00b7 linear epitopes"};
+const ARM_TAB = {"1": "CTL \u00b7 class I peptides", "2": "HTL \u00b7 class II peptides", "3": "B cell \u00b7 antibody epitopes"};
+const ARM_LONG = {"1": "CTL \u00b7 MHC class I", "2": "HTL \u00b7 MHC class II", "3": "B cell \u00b7 antibody epitopes"};
 const ARM_DL = {"1": "CTL \u00b7 class I", "2": "HTL \u00b7 class II", "3": "B cell \u00b7 linear"};
 // region label -> colour class. A region reached by all three arms gets its own colour;
 // the two-arm combinations share "dual", because what the colour says is "more than one arm".

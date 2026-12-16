@@ -1455,4 +1455,81 @@ print("prediction bands ok:", len(_b["series"]), "series,",
       "widening preserves median and is scoped to",
       len(_POP.CALIBRATED_COLS), "antibody series")
 
+# ---------------------------------------------------------------- B-cell structure uploads
+import io as _io
+
+# A single-arm class 3 request must reach the B arm. The web form always sends
+# per-arm blocks and so goes through pipeline_dual, which hid this: a request
+# naming mhc_class 3 directly used to land on the class I pipeline.
+import pipeline_b as _pb
+assert server._pipe({"mhc_class": 3}) is _pb, server._pipe({"mhc_class": 3})
+assert server._pipe({"mhc_class": 1}).__name__ == "pipeline"
+assert server._pipe({"mhc_class": 2}).__name__ == "pipeline_ii"
+assert server._pipe({"c3": {"enabled": True}}).__name__ == "pipeline_dual"
+
+_pdb = "\n".join(
+    f"ATOM  {i*3+j+1:5d} {a:<4s} ALA A{i+1:4d}    "
+    f"{j*1.5:8.3f}{0.0:8.3f}{float(i):8.3f}{1.0:6.2f}{90.0:6.2f}"
+    for i in range(12) for j, a in enumerate(("N", "CA", "C"))
+) + "\nEND\n"
+
+_up = c.post("/api/structure/upload",
+             data={"file": (_io.BytesIO(_pdb.encode()), "model.pdb")},
+             content_type="multipart/form-data")
+assert _up.status_code == 200, _up.get_json()
+_uj = _up.get_json()
+assert _uj["chains"] == {"A": 12}, _uj
+assert _uj["format"] == "pdb" and _uj["predicted"] is True, _uj
+assert os.sep not in _uj["path"], _uj          # a bare name, never a path
+
+# Refusals, each with its own reason.
+for _fn, _blob, _frag in (("x.txt", b"ATOM", "not a structure file"),
+                          ("x.pdb", b"", "empty"),
+                          ("x.pdb", b"nonsense\n", "no protein chains")):
+    _r = c.post("/api/structure/upload",
+                data={"file": (_io.BytesIO(_blob), _fn)},
+                content_type="multipart/form-data")
+    assert _r.status_code == 400 and _frag in _r.get_json()["error"], (_fn, _r.get_json())
+assert c.post("/api/structure/upload", data={}, content_type="multipart/form-data").status_code == 400
+
+# The browser is given a name and sends it back; anything path-shaped is refused
+# rather than opened, so an upload field cannot be turned into a file read.
+for _bad in ("../../../../etc/passwd", "/etc/passwd", "sub/dir.pdb", "nope.pdb"):
+    try:
+        server._resolve_structure_uploads({"c3": {"structure": {"upload": _bad}}})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"{_bad!r} should not resolve")
+_ok = server._resolve_structure_uploads({"c3": {"structure": {"upload": _uj["path"]}}})
+_full = _ok["c3"]["structure"]["upload"]
+assert os.path.isfile(_full) and os.path.basename(_full) == _uj["path"], _full
+# An empty upload stays empty rather than becoming the upload directory itself.
+assert server._resolve_structure_uploads(
+    {"c3": {"structure": {"upload": ""}}})["c3"]["structure"]["upload"] == ""
+
+# End to end through the upload route, with the structure sub-arm on. ElliPro
+# is not installed in this environment, so the run must still complete from the
+# sequence scales and say which tool it could not reach.
+_body = {"mhc_class": 3, "text": ">p\n" + "MKTIIALSYIFCLVFADYKDDDDKGGSAEDLQVGQVELGGGPGAGSLQPLALEGSLQKRG",
+         "mode": "scan", "preset": "balanced",
+         "models": {"parker": True, "emini": True, "ks": True, "kt": True},
+         "structure": {"enabled": True, "fetch": False, "upload": _uj["path"],
+                       "models": {"ellipro": True, "discotope": True}}}
+_rid = c.post("/api/pipeline/run", json=_body).get_json()["id"]
+for _ in range(180):
+    _st = c.get(f"/api/jobs/{_rid}").get_json()
+    if _st["state"] in ("done", "failed"):
+        break
+    time.sleep(0.5)
+assert _st["state"] == "done", _st.get("error")
+assert [x["name"] for x in _st["stages"]] == ["bcell_scales", "bcell_structure", "bcell_merge"], _st["stages"]
+_sum = _st["summary"]
+assert _sum["peptides"] >= 0 and _sum["pairs"] > 0, _sum
+assert "concordant" in _sum, _sum
+for _t in ("master", "peptides", "candidates", "summary", "pairs"):
+    assert c.get(f"/api/jobs/{_rid}/result?table={_t}").status_code == 200, _t
+
+print("B-cell structure uploads ok: upload, refusals, traversal guard, single-arm routing, run")
+
 print("all tests passed")

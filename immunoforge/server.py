@@ -8,7 +8,7 @@ only needs flask and pandas. Settings are re-read on every request, so saving in
 the GUI takes effect immediately.
 """
 import json
-import os, subprocess, sys, threading, time
+import os, subprocess, sys, threading, time, uuid
 
 from flask import Flask, jsonify, request, send_file
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
@@ -27,7 +27,7 @@ import netmhcpan_app, bigmhc_app, bigmhc_runner as bm       # noqa: E402
 import mixmhcpred_runner as mx, prime_runner as pr           # noqa: E402
 import mhcflurry_runner as mf, iedb_processing as ip         # noqa: E402
 import consensus, funnel, models as model_registry
-import pipeline, pipeline_b, pipeline_ii, pipeline_dual, pipeline_single                                  # noqa: E402
+import bcell_structure, pipeline, pipeline_b, pipeline_ii, pipeline_dual, pipeline_single                                  # noqa: E402
 import comparative, comparative_run                                                          # noqa: E402
 import construct                                                                             # noqa: E402
 import mixmhc2pred_runner as mx2, netmhciipan_runner as nn2, cd4episcore_runner as cd4   # noqa: E402
@@ -374,6 +374,71 @@ def put_config():
     return jsonify(ok=True, path=config.CONFIG_PATH)
 
 
+#: What an uploaded structure may be. The parser reads PDB and mmCIF; anything
+#: else is refused here rather than failing obscurely two stages later.
+STRUCTURE_EXTS = (".pdb", ".cif", ".ent", ".mmcif")
+
+#: 40 MB. A very large asymmetric unit is around 30 MB; past that the upload is
+#: almost certainly not a single antigen.
+STRUCTURE_MAX_BYTES = 40 * 1024 * 1024
+
+
+@main.post("/api/structure/upload")
+def structure_upload():
+    """Take a structure file for the B arm's structure sub-arm.
+
+    The file is written under the engine's own upload directory with a
+    generated name, and only the name is handed back. The browser never gets to
+    choose where anything lands, and a path it sends later is checked against
+    this directory before being opened: an upload field that accepted arbitrary
+    paths would let a request read any file the server can.
+    """
+    f = request.files.get("file")
+    if f is None or not (f.filename or "").strip():
+        return jsonify(error="No file was uploaded."), 400
+
+    ext = os.path.splitext(f.filename)[1].lower()
+    if ext not in STRUCTURE_EXTS:
+        return jsonify(error=f"{ext or 'that'} is not a structure file; "
+                             f"expected one of {', '.join(STRUCTURE_EXTS)}."), 400
+
+    updir = _structure_upload_dir()
+    os.makedirs(updir, exist_ok=True)
+    name = f"{uuid.uuid4().hex[:12]}{ext}"
+    path = os.path.join(updir, name)
+    f.save(path)
+
+    size = os.path.getsize(path)
+    if size > STRUCTURE_MAX_BYTES:
+        os.unlink(path)
+        return jsonify(error=f"That file is {size / 1e6:.0f} MB; the limit is "
+                             f"{STRUCTURE_MAX_BYTES // (1024 * 1024)} MB."), 400
+    if size == 0:
+        os.unlink(path)
+        return jsonify(error="That file is empty."), 400
+
+    # Parse it now, not at run time. A file that cannot be read is worth saying
+    # so about while the user is still looking at the form, and the chain list
+    # is what they need to see to know the upload was understood.
+    try:
+        st = bcell_structure.parse_structure(path)
+        chains = {cid: len(ch) for cid, ch in st.chains.items()}
+    except Exception as exc:
+        os.unlink(path)
+        return jsonify(error=f"Could not read that structure: {exc}"), 400
+    if not chains:
+        os.unlink(path)
+        return jsonify(error="That structure holds no protein chains."), 400
+
+    return jsonify(ok=True, path=name, chains=chains, format=st.fmt,
+                   predicted=st.is_predicted,
+                   note=("The B-factor column looks like pLDDT, so this is read as a "
+                         "predicted model and the confidence gate applies."
+                         if st.is_predicted else
+                         "This does not look like a predicted model, so its B-factor "
+                         "column is read as crystallographic B and no pLDDT gate applies."))
+
+
 @main.post("/api/health/<name>")
 def health(name):
     if name not in HEALTH:
@@ -455,10 +520,17 @@ def _is_dual(params):
     return any(f"c{c}" in params for c in pipeline_dual.ARMS)
 
 
+#: Single-arm request -> the module that serves it. The web form always sends
+#: per-arm blocks (c1/c2/c3) and so goes through pipeline_dual; this is the
+#: route for a request that names one arm directly.
+_SINGLE_ARM = {1: "pipeline", 2: "pipeline_ii", 3: "pipeline_b"}
+
+
 def _pipe(params):
     if _is_dual(params):
         return pipeline_dual
-    return pipeline_ii if int(params.get("mhc_class", 1)) == 2 else pipeline
+    cls = int(params.get("mhc_class", 1))
+    return {1: pipeline, 2: pipeline_ii, pipeline_b.MHC_CLASS: pipeline_b}.get(cls, pipeline)
 
 
 @main.get("/api/alleles/search")
@@ -483,15 +555,60 @@ def api_allele_search():
 def pipeline_preview():
     try:
         params = request.get_json(force=True)
+        _resolve_structure_uploads(params)
         return jsonify(_pipe(params).preview(params))
     except (ValueError, config.ConfigError) as e:
         return jsonify(hint=str(e))            # normal while the form is half filled: not an HTTP error
+
+
+def _structure_upload_dir():
+    return os.path.join(config.run_dir("uploads"), "structures")
+
+
+def _resolve_structure_uploads(params):
+    """Turn an upload name from the form into a real path, or refuse it.
+
+    The browser is handed a generated file name by /api/structure/upload and
+    sends that name back when the run starts. It is resolved here, against the
+    upload directory and nothing else: a name that escapes that directory, by
+    traversal or by being an absolute path, is rejected rather than opened. The
+    form never chooses a path, so anything that looks like one is not from the
+    form.
+
+    Mutates `params` in place, which is what every other arm's parameter
+    massaging in this file does.
+    """
+    updir = os.path.realpath(_structure_upload_dir())
+    for key in ("c1", "c2", "c3", None):
+        sub = params if key is None else params.get(key)
+        if not isinstance(sub, dict):
+            continue
+        st = sub.get("structure")
+        if not isinstance(st, dict):
+            continue
+        specs = [st] + [v for v in (st.get("proteins") or {}).values()
+                        if isinstance(v, dict)]
+        for spec in specs:
+            name = (spec.get("upload") or "").strip()
+            if not name:
+                spec["upload"] = ""
+                continue
+            if os.path.isabs(name) or os.sep in name or (os.altsep and os.altsep in name):
+                raise ValueError("An uploaded structure is referred to by name, not by path.")
+            full = os.path.realpath(os.path.join(updir, name))
+            if os.path.dirname(full) != updir or not os.path.isfile(full):
+                raise ValueError(
+                    "That uploaded structure is no longer available; upload it again."
+                )
+            spec["upload"] = full
+    return params
 
 
 @main.post("/api/pipeline/run")
 def pipeline_run():
     params = request.get_json(force=True)
     try:
+        _resolve_structure_uploads(params)
         _pipe(params).normalise(params)
         if _host_error(params):
             return jsonify(error=_host_error(params)), 400

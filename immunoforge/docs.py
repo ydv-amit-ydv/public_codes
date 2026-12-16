@@ -235,6 +235,57 @@ MODELS = [
                  "own output."),
          licence="Published scale; the implementation is part of this engine.",
          refs=["Kolaskar AS, Tongaonkar PC. A semi-empirical method for prediction of antigenic determinants on protein antigens. FEBS Lett 1990;276:172-174."]),
+
+    dict(key="ellipro", name="ElliPro", full="Antibody epitope prediction from protrusion index", cls="B",
+         role="B-cell epitope prediction from structure (linear and conformational)", version="IEDB ElliPro 1.0 (Java)",
+         by="Ponomarenko et al.; run as its own program from bcell_struct_predictors.py",
+         inputs="A protein structure (PDB), plus the pasted sequence to align its numbering against.",
+         outputs=[("ElliPro_Residue_Score", "Per-residue protrusion index, 0-1, from ElliPro's --table output"),
+                  ("Thr_ELLIPRO", "The epitope cut-off, 0.5 by default -- ElliPro's own"),
+                  ("Vote_ELLIPRO", "1 when the residue is at or above that cut-off and not withheld by the pLDDT gate"),
+                  ("B_Discont_Patch", "Which discontinuous patch the residue belongs to, if any"),
+                  ("B_Discont_Score", "That patch's ElliPro score"),
+                  ("B_Discont_Support", "True where the residue sits in a predicted conformational patch")],
+         method=("The protein is approximated by an ellipsoid and each residue gets a protrusion index: the fraction of the protein's volume inside the "
+                 "ellipsoid that just excludes that residue's centre of mass. Neighbouring high-PI residues are clustered into discontinuous patches, and "
+                 "runs that happen to be contiguous in sequence are also reported as linear epitopes. The linear predictions are peptide-shaped already, "
+                 "so they enter the arm's candidate contract directly, translated into sequence numbering and re-read from the pasted sequence. "
+                 "Discontinuous patches are carried as per-residue annotation and never dressed as peptides: their residues are contiguous in space, not "
+                 "in sequence, and a linear peptide cut from one does not reproduce the conformational epitope."),
+         use="One of two votes in the structure sub-arm of the B-cell arm. Its linear epitopes also enter as candidates.",
+         limits=("It scores protrusion, which is geometry, not immunogenicity -- and on a predicted model that is a trap. AlphaFold draws its "
+                 "low-confidence regions as extended ribbons, which protrude maximally by construction, so ElliPro reliably ranks the coordinates the "
+                 "model least believes as its top hits. Measured on the real AlphaFold model of human proinsulin: ElliPro's top-scoring linear epitope "
+                 "had 36 of its 39 residues below pLDDT 50. The pLDDT gate exists for this and is on by default. Raising --min-score reshapes the "
+                 "windows rather than filtering them, so it is a prediction parameter and not a post-hoc filter. ElliPro also ignores options it does not "
+                 "recognise and still exits 0, so an empty result is treated as a failure rather than as 'no epitopes'."),
+         licence="IEDB tools licence; the JAR is downloaded separately and is not bundled with this engine.",
+         refs=["Ponomarenko J, Bui HH, Li W, et al. ElliPro: a new structure-based tool for the prediction of antibody epitopes. BMC Bioinformatics 2008;9:514."]),
+
+    dict(key="discotope", name="DiscoTope-3.0", full="Structure-based B-cell epitope prediction with inverse-folding representations", cls="B",
+         role="B-cell epitope prediction from structure", version="3.0",
+         by="Hoie et al.; run as its own program from bcell_struct_predictors.py",
+         inputs="A protein structure (PDB), plus the pasted sequence to align its numbering against.",
+         outputs=[("DiscoTope_Score", "Per-residue epitope propensity: the calibrated score where the build writes one, otherwise the raw score"),
+                  ("DiscoTope_Raw", "The raw DiscoTope-3.0 score, kept alongside"),
+                  ("DiscoTope_RSA", "Relative solvent accessibility as DiscoTope computed it"),
+                  ("DiscoTope_Epitope", "DiscoTope's own epitope call, which is preferred over re-thresholding its score"),
+                  ("Thr_DISCOTOPE", "The calibrated-score cut-off, 0.90 by default -- DiscoTope's own 'moderate'"),
+                  ("Vote_DISCOTOPE", "1 when the residue is called an epitope and not withheld by the pLDDT gate"),
+                  ("DT_pLDDT", "Per-residue pLDDT as DiscoTope read it"),
+                  ("DT_AlphaFold_Input", "Whether DiscoTope treated the input as a predicted model")],
+         method=("Residues are embedded with ESM-IF1, an inverse-folding model, and an ensemble of 100 XGBoost models scores each one. Unlike the "
+                 "propensity scales it reads the fold rather than the sequence, and unlike ElliPro it is trained on epitope data rather than computed "
+                 "from geometry. The calibrated score normalises for protein length and surface area, which is what makes it comparable between "
+                 "antigens; the raw score is not. --struc_type is set from whether the structure is a predicted model, because DiscoTope reads the "
+                 "B-factor column as pLDDT or as crystallographic B accordingly and would otherwise be quietly wrong rather than absent."),
+         use="One of two votes in the structure sub-arm of the B-cell arm.",
+         limits=("Needs PyTorch and about 1.7 GB of ESM-IF1 weights, so it is the heaviest tool in the engine and is absent from most installations. "
+                 "Its own calibration assumes the structure is a reasonable model of the antigen; it reads pLDDT as a feature but does not refuse a bad "
+                 "model, so the arm's pLDDT gate still applies. Where a build writes no calibrated score the raw score is used instead, and the raw "
+                 "score is not comparable between proteins, so the threshold is only meaningful within one run -- the arm says so when that happens."),
+         licence="BSD-3-Clause (discotope3_web); the checkout and weights are obtained separately and are not bundled with this engine.",
+         refs=["Hoie MH, Gade FS, Johansen JM, et al. DiscoTope-3.0: improved B-cell epitope prediction using inverse folding latent representations. Front Immunol 2024;15:1322712."]),
 ]
 
 # ------------------------------------------------------------------------------------------------ engine methods

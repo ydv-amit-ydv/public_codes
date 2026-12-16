@@ -75,19 +75,25 @@ def _normalise_structure(st):
     if not any(models.values()):
         return None
 
-    per = {}
-    for name, spec in (st.get("proteins") or {}).items():
+    def one(spec, where):
         spec = dict(spec or {})
         acc = (spec.get("accession") or "").strip().upper()
         if acc and not bstruct.looks_like_accession(acc):
-            raise ValueError(
-                f"{acc!r} is not a UniProt accession (given for {name!r})."
-            )
-        per[name] = {"upload": spec.get("upload") or "", "accession": acc}
+            raise ValueError(f"{acc!r} is not a UniProt accession ({where}).")
+        return {"upload": spec.get("upload") or "", "accession": acc}
+
+    # The form carries one accession or upload for the whole box, because
+    # scanning several antigens against one structure is not a thing anyone
+    # means to do. A caller that does have per-protein structures sends
+    # "proteins" instead, and may send both -- a named protein wins.
+    default = one(st, "the structure box")
+    per = {name: one(spec, repr(name))
+           for name, spec in (st.get("proteins") or {}).items()}
 
     return {
         "models": models,
         "proteins": per,
+        "default": default,
         # Looking a sequence up in UniProt and downloading a model are network
         # calls, so they are opt-out and named as what they are.
         "fetch": bool(st.get("fetch", True)),
@@ -124,9 +130,17 @@ def preview(params):
     st = p.get("structure")
     if st:
         tools = [k for k in STRUCTURE_MODEL_KEYS if st["models"].get(k)]
+        dflt = st.get("default") or {}
+        has_default = bool(dflt.get("upload") or dflt.get("accession"))
         named = {n for n, spec in st["proteins"].items()
                  if spec.get("upload") or spec.get("accession")}
-        unnamed = [n for n in seqs if n not in named]
+        unnamed = [] if has_default else [n for n in seqs if n not in named]
+        if has_default and len(seqs) > 1:
+            warns.append(
+                f"One structure was given for {len(seqs)} proteins, so the same "
+                "coordinates are used for each. Any protein the structure does "
+                "not match is refused by the alignment rather than scored."
+            )
         if unnamed and not st["fetch"]:
             warns.append(
                 f"{len(unnamed)} protein(s) have no structure and lookup is off, so "
@@ -212,7 +226,7 @@ def _structure_stage(p, seqs, job=None):
     info = {"requested": want, "ran": usable, "proteins": {}}
 
     for prot, seq in seqs.items():
-        spec = st["proteins"].get(prot, {})
+        spec = st["proteins"].get(prot) or st.get("default") or {}
         acq = bstruct.resolve_structure(
             prot, seq, cache_dir=cache,
             upload_path=spec.get("upload", ""),
