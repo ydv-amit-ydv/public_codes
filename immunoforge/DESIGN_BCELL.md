@@ -2,6 +2,14 @@
 
 Status: **proposal, for review. No code written yet.**
 
+**Decided so far (2026-12-16).** The arm runs **four** predictors across both
+input routes: BepiPred-3.0 and the propensity scales from sequence, ElliPro and
+DiscoTope-3.0 from a structure. A structure is **uploaded** on the Pipeline
+form; when only a sequence is given the structure sub-arm reports "no structure
+supplied" and the run proceeds on the sequence predictors alone. An optional
+folding step is a later addition, not a prerequisite. epicmp is **called as an
+installed tool, never vendored** (§4, §8.5).
+
 Immunoforge predicts and compares T-cell epitopes on both MHC arms. This
 document proposes a third arm — B-cell — so that one run over one protein
 yields CTL, HTL *and* B-cell candidates, filtered and sorted together, with
@@ -92,37 +100,61 @@ that honours the same column names.
 
 ---
 
-## 4. Two input routes
+## 4. Two input routes, both in the first pass
 
-### Route A — sequence (default, lands first)
+The arm has two sub-arms. They are **never pooled** — the same discipline
+epicmp already applies to DiscoTope and ElliPro (`epitope-compare/README.md`,
+*Predictors*). Each votes on its own scale, and where both ran, the arm reports
+their concordance rather than a blended number.
 
-Takes the same pasted protein as the T arms, so the single-form workflow
-actually works. Requires a predictor you do not yet have. Candidates, in
-descending order of my preference:
+### Route A — sequence
 
-1. **BepiPred-3.0** — ESM-2 embeddings, per-residue, authors' own standalone.
-   Current state of the art for sequence-only linear B-cell epitopes, and it
-   lines up conceptually with DiscoTope-3.0 (both are protein-language-model
-   based), which makes the two routes comparable rather than merely coexistent.
-2. **ABCpred** — recurrent net, fixed 16-mer windows. Old and weaker, but tiny
-   and trivially vendored.
-3. A **propensity-scale baseline** — Parker hydrophilicity, Emini surface
-   accessibility, Karplus–Schulz flexibility, Kolaskar–Tongaonkar
-   antigenicity. Worth including *regardless* of which learned model is chosen:
-   these are pure arithmetic over the sequence, add no install burden, and give
-   the arm a second and third independent vote so the agreement machinery has
-   something to agree about. They are also what reviewers expect to see.
+Takes the same pasted protein as the T arms, so the single-form workflow works
+with no extra input. **Decided: BepiPred-3.0 plus the propensity scales.**
 
-Recommendation: **BepiPred-3.0 plus the propensity scales.** The scales ship
-with the engine; BepiPred is discovered beside the folder like every other
-third-party predictor (`common/discover.py`) and the arm degrades to
-scales-only when it is absent — the same way the class II arm already degrades
-when a tool is missing.
+- **BepiPred-3.0** — ESM-2 embeddings, per-residue, the authors' own
+  standalone. Current state of the art for sequence-only linear B-cell
+  epitopes, and it lines up conceptually with DiscoTope-3.0 (both are
+  protein-language-model based), which makes the two routes comparable rather
+  than merely coexistent. Discovered beside the folder like every other
+  third-party predictor (`common/discover.py`); the arm degrades to
+  scales-only when it is absent, the same way the class II arm already
+  degrades when a tool is missing.
+- **Propensity scales** — Parker hydrophilicity, Emini surface accessibility,
+  Karplus–Schulz flexibility, Kolaskar–Tongaonkar antigenicity. Pure
+  arithmetic over the sequence, so they ship with the engine, add no install
+  burden, and guarantee the agreement machinery has something to agree about
+  even on a bare install. They are also what reviewers expect to see.
 
-### Route B — structure (optional, when you have one)
+*(ABCpred was considered and dropped: a recurrent net on fixed 16-mer windows,
+weaker than BepiPred-3.0 and redundant beside it.)*
 
-A structure upload on the Pipeline form routes to DiscoTope-3.0 and ElliPro
-through epicmp. The seam is `epicmp/runner.py`:
+### Route B — structure
+
+**Decided: both ElliPro and DiscoTope-3.0**, from an **uploaded** structure.
+They are genuinely independent — one measures shape, the other learns from
+ESM-IF1 representations — which is exactly why epicmp runs both.
+
+`run_ellipro_one()` (`epicmp/ellipro.py:341`) takes a mandatory PDB path
+(`-f`); there is no sequence mode. So:
+
+- The Pipeline form gains a **structure upload** (`.pdb`, `.cif`; epicmp's
+  `convert.py` already handles cif→PDB and chain extraction).
+- With no structure, the sub-arm reports **"no structure supplied"** and the
+  run proceeds on BepiPred and the scales. A missing structure never blocks a
+  run or fails it.
+- An **optional folding step** (ESMFold) is a later addition, deliberately not
+  a prerequisite. When it lands, any candidate derived from a predicted model
+  must carry that provenance and its per-region confidence, because a
+  protrusion index measured on a low-confidence loop is not evidence.
+
+**ElliPro earns its place twice over.** Besides the discontinuous patches, it
+emits **linear** peptide predictions — the ones `epicmp/linear.py` parses —
+and those are already peptide-shaped, so they map onto the candidate contract
+in §2 directly, with no residue-run reconstruction. DiscoTope gives a
+calibrated per-residue profile and goes through the smoothing path in §5.
+
+The seam is `epicmp/runner.py`:
 
 ```python
 run_discotope(...)        # runner.py:82
@@ -130,7 +162,8 @@ collect_predictions(...)  # runner.py:157
 predictions_wide(...)     # runner.py:200
 ```
 
-plus the ElliPro adapter in `epicmp/ellipro.py`. These are low-level and
+plus `run_ellipro_one()` / `parse_epitopes()` / `parse_table()` in
+`epicmp/ellipro.py`. These are low-level and
 per-structure, so the arm calls **those** and never touches `run_pipeline()`
 (`epicmp/pipeline.py:304`) — the group-design inference, strata, permutation
 statistics and concordance sections are for comparing *sets* of structures and
@@ -155,14 +188,24 @@ So `common/discover.py` gains `epicmp` detection, and the arm shells out.
 
 ## 5. Candidates, filtering and sorting
 
-Both routes produce **per-residue scores**. The arm must turn those into
-peptide-shaped candidates, because that is what the basket, the construct and
-the regions all speak.
+Three of the four predictors produce **per-residue scores**. The arm must turn
+those into peptide-shaped candidates, because that is what the basket, the
+construct and the regions all speak.
 
 ```
 per-residue score  →  smooth  →  threshold  →  runs of flagged residues
                    →  trim/pad to a synthesisable length  →  candidate peptides
 ```
+
+**ElliPro's linear predictions skip this entirely** — they arrive as peptides
+with start/end already, so they enter the contract directly. Its
+*discontinuous* patches are residue sets that are not contiguous in sequence
+and therefore cannot become a linear peptide at all; they are kept as a
+**per-residue annotation** on the candidates (`B_Discont_Support`: is this
+residue in an ElliPro discontinuous epitope?) rather than forced into a
+peptide. That is the honest handling, and it is also the one piece of
+information a sequence-only run can never produce — the main reason the
+structure route is worth having.
 
 Design decisions here, each needing your call:
 
@@ -172,12 +215,17 @@ Design decisions here, each needing your call:
   canonical peptide to synthesise. `min_length` default 8, `max_length` 25.
 - **Threshold.** Per predictor, with the authors' own default pre-filled
   (BepiPred-3.0 ≈ 0.15 at the residue level; DiscoTope-3.0 has a calibrated
-  score; ElliPro is membership of a predicted epitope, which is already
-  binary). Exposed in the rules like every other cut-off.
+  score; ElliPro is membership of a predicted epitope, already binary, with
+  its own `min_score` / `max_dist` from `epicmp/ellipro.py`). Exposed in the
+  rules like every other cut-off.
 - **Agreement.** The same `any / majority / all` vocabulary the T arms use,
   over however many B predictors ran. This is the one piece of `consensus.py`
   whose logic transfers directly, and `_need()` (`consensus.py:162`) can be
-  shared verbatim.
+  shared verbatim. **Agreement is counted within a sub-arm, not across the
+  two** — two sequence tools agreeing is a weaker claim than a sequence tool
+  and a structure tool agreeing, and averaging them hides exactly that. A
+  candidate therefore carries `B_Agree_Seq`, `B_Agree_Struct` and, when both
+  ran, a `B_Concordant` flag.
 - **Sorting.** `Priority_Score` must come out on the **same 0–100 scale** as
   the T arms (`consensus.py:420`), or `regions.build()` will average
   incommensurable numbers. Proposed weights, mirroring `DEFAULT_WEIGHTS`:
@@ -203,13 +251,14 @@ Design decisions here, each needing your call:
 | `pipeline_b.py` | **new** — the arm: input → predictors → per-residue → candidates | ~250 lines |
 | `consensus_b.py` | **new** — votes, agreement, candidate call, `Priority_Score`, the contract | ~200 lines |
 | `bcell_scales.py` | **new** — Parker, Emini, Karplus–Schulz, Kolaskar–Tongaonkar | ~80 lines |
-| `MHC_B/` *(name TBD)* | **new** — BepiPred runner + epicmp adapter, as `MHC1/`/`MHC2/` | ~150 lines |
-| `pipeline_dual.py` | `MODULE[3]`, `split()` reads `c3`, zip/report wiring | ~30 lines |
+| `Bcell/Sequence_scripts/` | **new** — BepiPred-3.0 runner | ~100 lines |
+| `Bcell/Structure_scripts/` | **new** — epicmp adapter: ElliPro + DiscoTope, upload handling, cif→PDB, chain pick | ~180 lines |
+| `pipeline_dual.py` | `MODULE[3]`, `split()` reads `c3`, structure file through the job, zip/report wiring | ~40 lines |
 | `regions.py` | `TYPE_NAMES` 2-tuple → 3-tuple; bonus scales with arms present; `_items` over `(1,2,3)`; new `B_*` columns | ~40 lines |
 | `consensus.py` | `GROUPS` gains a B group; `TOOLS` gains the B entries | ~10 lines |
-| `common/discover.py` | find BepiPred and `epicmp` | ~20 lines |
-| `html_report.py`, `report.py` | a B section and the three-way region map | ~60 lines |
-| `web/index.html` | a `c3` arm block, a B results table, structure upload | ~200 lines |
+| `common/discover.py` | find BepiPred, `epicmp`, the ElliPro JAR and a JVM | ~30 lines |
+| `html_report.py`, `report.py` | a B section, sub-arm concordance, the three-way region map | ~70 lines |
+| `web/index.html` | a `c3` arm block, a B results table, structure upload + chain picker | ~230 lines |
 | `docs.py` | every new column and term, per the project's own rule | ~80 lines |
 | `construct.py` | **none** — already takes `bcell` | 0 |
 | `epitope-compare` | **none** — called, not changed | 0 |
@@ -242,10 +291,11 @@ borrows epicmp's *predictor adapters* and nothing else.
 
 ## 8. Open questions for you
 
-1. **Which sequence predictor?** BepiPred-3.0 + scales is my recommendation.
-   If you would rather not add a third-party install, scales-only is a real
-   option for a first pass and makes Route A zero-dependency.
+1. ~~**Which sequence predictor?**~~ **Decided:** BepiPred-3.0 + propensity
+   scales, and ElliPro + DiscoTope-3.0 on an uploaded structure. All four, both
+   sub-arms in the first pass.
 2. **Region scoring with three arms** — options (a)/(b)/(c) in §5. I lean (b).
+   **This is now the only question gating implementation.**
 3. **Should a B candidate be gated by host-proteome identity?** The T arms
    check self-similarity on the MHC-bound 9-mer core (`README.md:146`). A
    linear B-cell epitope has no core, so the unit would have to be the whole
@@ -257,21 +307,37 @@ borrows epicmp's *predictor adapters* and nothing else.
    It is also the largest piece of work, because `comparative.py` assumes
    allele-matched scoring throughout. Proposed: **out of scope for this pass,
    designed for next.**
-5. **Publishing epicmp** — calling it as an external tool avoids the question.
-   Confirm that is what you want.
+5. ~~**Publishing epicmp**~~ **Decided:** called as an installed external tool,
+   not vendored. `epitope-compare` stays private and unchanged.
+6. **New: which chain?** A structure is usually a multimer. ElliPro takes
+   `--chain`; epicmp's `convert.py` already extracts per-chain sequences. The
+   arm needs to align the uploaded structure's chain to the pasted antigen
+   sequence so residue numbering maps to sequence positions — structure
+   numbering frequently does not start at 1 and frequently has gaps. Proposed:
+   align, show the user which chain matched and at what identity, and refuse
+   rather than guess when nothing matches above ~90 %. **Silently mismapping
+   residue numbers would produce candidates that look fine and are wrong**,
+   which is the single worst failure mode in this design.
 
 ---
 
 ## 9. Staging
 
-1. **Scales-only B arm, sequence route.** Zero new dependencies, exercises the
-   whole contract end-to-end: candidates appear in a run, sort, filter and
-   reach the Construct basket. Proves the seam.
+1. **Scales-only sequence arm.** Zero new dependencies, exercises the whole
+   contract end-to-end: candidates appear in a run, sort, filter and reach the
+   Construct basket. Proves the seam before any install burden.
 2. **BepiPred-3.0** behind `common/discover.py`, with graceful absence.
 3. **Three-way regions** and the report's region map.
-4. **Structure route** via epicmp.
-5. *(Next pass)* B-cell in the Comparison tab.
+4. **Structure sub-arm:** upload, chain alignment (§8.6), ElliPro, then
+   DiscoTope-3.0, then sub-arm concordance.
+5. *(Later)* optional ESMFold for sequence-only antigens.
+6. *(Next pass)* B-cell in the Comparison tab.
 
-Stages 1–3 are the useful unit: after them, a single run over a pasted protein
-gives you CTL, HTL and B-cell candidates, ranked together, flowing into a
-construct — which is what was asked for.
+Stages 1–3 are the first useful unit: after them, a single run over a pasted
+protein gives you CTL, HTL and B-cell candidates, ranked together, flowing into
+a construct. Stage 4 is what makes the arm use the tooling you already own.
+
+Stage 1 is deliberately first even though all four predictors are agreed: it is
+the only stage that touches `pipeline_dual.py`, `regions.py`, `consensus.py`,
+the report and the web form, and it is far easier to get that wiring right
+against four arithmetic scales than against a torch build and a JVM.
