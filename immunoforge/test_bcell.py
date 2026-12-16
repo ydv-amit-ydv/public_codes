@@ -229,4 +229,25 @@ ok(abs(float(tri.iloc[0].Region_Score) - (80 + 2 * RG.DUAL_BONUS)) < 1e-9,
 lab = RG.label_peptides(pb, RG.build(p1, p2, seqs, pepb=pb), 3)
 ok(list(lab["Region_Type"]) == ["CTL+HTL+B"], "B peptides must carry the region label")
 
+# --------------------------------------------------------------- documentation
+# The engine's own rule: every column has help text, shown behind the "?" on each table
+# header and on the documentation page. A new column without an entry is a bug here.
+try:
+    import docs
+except ImportError:                       # docs pulls in the server's sys.path setup
+    docs = None
+if docs is not None:
+    help_map = docs.column_help()
+    emitted = set(pep.columns) | set(rt.columns) | set(RG.build(p1, p2, seqs, pepb=pb).columns)
+    undocumented = sorted(c for c in emitted
+                          if c not in help_map and docs.lookup(c) in (None, "", {}))
+    ok(not undocumented, f"every emitted column needs help text; missing: {undocumented}")
+    page = docs.page()
+    for probe in ("Parker hydrophilicity", "Emini surface accessibility", "Karplus-Schulz",
+                  "Kolaskar-Tongaonkar", "B-cell models (linear)", "CTL+HTL+B",
+                  "Conformational epitope"):
+        ok(probe in page, f"the documentation page must cover {probe!r}")
+    # and the B arm must not be described as an MHC class
+    ok("MHC class B" not in page, "the B-cell arm is not an MHC class")
+
 print(f"B-cell arm tests passed ({checks} checks)")

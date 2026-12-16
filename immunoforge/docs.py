@@ -173,6 +173,68 @@ MODELS = [
          limits="Peptides longer than 21 residues are not scored. Its own EL and CD4-epitope models exist but are not used.",
          licence="Code GPL-3.0; weights CC-BY-4.0 (Zenodo).",
          refs=["Shen L-C, Zhang Y, Wang Z, Littler DR, Liu Y, Tang J, Rossjohn J, Yu D-J, Song J. Self-iterative multiple-instance learning enables the prediction of CD4+ T cell immunogenic epitopes. Nat Mach Intell 2025. doi:10.1038/s42256-025-01073-z"]),
+
+    # ---------------------------------------------------------------- B cell (linear)
+    dict(key="parker", name="Parker hydrophilicity", full="HPLC-derived hydrophilicity, Parker scale", cls="B",
+         role="B-cell epitope propensity (linear)", version="1986 scale", by="Parker, Guo & Hodges; implemented in this engine (bcell_scales.py)",
+         inputs="A protein sequence. No allele: a B-cell epitope is not MHC-restricted.",
+         outputs=[("B_Parker", "Mean Parker value over a 7-residue window centred on the residue; higher = more hydrophilic"),
+                  ("Thr_PARKER", "The cut-off used, which is this protein's own mean profile value"),
+                  ("Vote_PARKER", "1 when the residue is at or above that cut-off")],
+         method=("Each residue carries a retention coefficient measured by HPLC on model peptides, which tracks how readily it sits in water rather than "
+                 "buried in the core. The profile is the mean over a 7-residue window, assigned to the centre residue. The threshold is the mean of the "
+                 "protein's own smoothed profile, so it asks 'hydrophilic for this protein' rather than against an absolute scale."),
+         use="One of four votes in the B-cell arm's agreement rule.",
+         limits="A weak predictor alone: hydrophilicity correlates with surface exposure but does not establish that antibody binds. The values in this "
+                "engine have not been checked against IEDB's own output.",
+         licence="Published scale; the implementation is part of this engine.",
+         refs=["Parker JMR, Guo D, Hodges RS. New hydrophilicity scale derived from high-performance liquid chromatography peptide retention data. Biochemistry 1986;25:5425-5432."]),
+
+    dict(key="emini", name="Emini surface accessibility", full="Surface probability from fractional accessibility", cls="B",
+         role="B-cell epitope propensity (linear)", version="1985 method", by="Emini et al.; implemented in this engine (bcell_scales.py)",
+         inputs="A protein sequence.",
+         outputs=[("B_Emini", "Surface probability Sn for a 6-residue window; 1.0 = as exposed as random sequence, above 1.0 = more exposed"),
+                  ("Thr_EMINI", "Fixed at 1.0, the score of a random hexapeptide"),
+                  ("Vote_EMINI", "1 when Sn >= 1.0")],
+         method=("Unlike the other three scales this is a *product*, not a mean: Sn = (product of the fractional surface probabilities of six consecutive "
+                 "residues) divided by the average residue's value raised to the sixth power. The normaliser is therefore the geometric mean of the value "
+                 "table, which is what makes a random hexapeptide score exactly 1.0 -- the property the 1.0 threshold depends on. This engine derives it "
+                 "from its own table rather than hard-coding the published 0.37, so the property holds whatever the table contains."),
+         use="One of four votes in the B-cell arm's agreement rule, and the accessibility term of the B-cell priority score.",
+         limits=("The per-residue table in this engine has a geometric mean of 0.584 rather than the published 0.37, so it is probably not Janin's original "
+                 "table. Candidate calling is unaffected, because the normalisation keeps the threshold meaningful, but how this scale ranks one residue "
+                 "against another is unverified. Every run that uses it says so."),
+         licence="Published method; the implementation is part of this engine.",
+         refs=["Emini EA, Hughes JV, Perlow DS, Boger J. Induction of hepatitis A virus-neutralizing antibody by a virus-specific synthetic peptide. J Virol 1985;55:836-839."]),
+
+    dict(key="karplus_schulz", name="Karplus-Schulz flexibility", full="Normalised average backbone flexibility", cls="B",
+         role="B-cell epitope propensity (linear)", version="1985 scale", by="Karplus & Schulz; implemented in this engine (bcell_scales.py)",
+         inputs="A protein sequence.",
+         outputs=[("B_Flex", "Mean flexibility over a 7-residue window; 1.0 = average, above 1.0 = more flexible"),
+                  ("Thr_KS", "Fixed at 1.0, the average residue"),
+                  ("Vote_KS", "1 when the window is at or above average flexibility")],
+         method=("Each residue carries a flexibility value derived from crystallographic B-factors averaged over many structures, normalised so the average "
+                 "residue is 1.0. The profile is the mean over a 7-residue window. The reasoning is that a flexible loop can adapt its shape to an antibody "
+                 "combining site, where a rigid buried segment cannot."),
+         use="One of four votes in the B-cell arm's agreement rule.",
+         limits="Flexibility is measured on folded structures but applied here to sequence alone. Values not checked against IEDB's own output.",
+         licence="Published scale; the implementation is part of this engine.",
+         refs=["Karplus PA, Schulz GE. Prediction of chain flexibility in proteins: a tool for the selection of peptide antigens. Naturwissenschaften 1985;72:212-213."]),
+
+    dict(key="kolaskar_tongaonkar", name="Kolaskar-Tongaonkar antigenicity", full="Semi-empirical antigenic propensity", cls="B",
+         role="B-cell epitope propensity (linear)", version="1990 scale", by="Kolaskar & Tongaonkar; implemented in this engine (bcell_scales.py)",
+         inputs="A protein sequence.",
+         outputs=[("B_Antigenicity", "Mean antigenic propensity over a 7-residue window"),
+                  ("Thr_KT", "This protein's own mean propensity, but never below 1.0 (the authors' rule)"),
+                  ("Vote_KT", "1 when the window is at or above that cut-off")],
+         method=("The values were fitted to the physicochemical properties of residues found in experimentally known epitopes, so unlike the other three "
+                 "this scale is derived from epitope data rather than from structure or chemistry alone. The threshold is the protein's own average "
+                 "propensity, floored at 1.0 so that a uniformly low-antigenicity protein cannot have its bar lowered until everything passes."),
+         use="One of four votes in the B-cell arm's agreement rule.",
+         limits=("Reported accuracy of about 75 % on the data it was fitted to, which is optimistic for new antigens. Values not checked against IEDB's "
+                 "own output."),
+         licence="Published scale; the implementation is part of this engine.",
+         refs=["Kolaskar AS, Tongaonkar PC. A semi-empirical method for prediction of antigenic determinants on protein antigens. FEBS Lett 1990;276:172-174."]),
 ]
 
 # ------------------------------------------------------------------------------------------------ engine methods
@@ -207,10 +269,30 @@ METHODS = [
       "The best-ranked peptide of a cluster is its representative.",
       "The minimum panel is chosen greedily: start empty, add the representative that increases population coverage the most, repeat until the goal (95 % by default) or the cap "
       "(25 peptides) is reached. 'gain' is the coverage a peptide adds; 'cumulative coverage' the total so far."]),
-    ("Epitope regions (CTL+HTL)",
-     ["Candidate peptides of both classes that overlap on the protein (by 70 % of the shorter one) are grouped. The region is CTL+HTL when it contains a class I and a class II candidate, "
-      "otherwise CTL only or HTL only.",
-      "Region score = the mean of the Priority_Score of the best class I and best class II peptide, plus 10 for a CTL+HTL region. Regions are ranked CTL+HTL first, then by score."]),
+    ("Epitope regions (CTL+HTL+B)",
+     ["Candidate peptides of every arm that overlap on the protein (by 70 % of the shorter one) are grouped. The label lists the arms present: CTL+HTL+B, CTL+HTL, CTL+B, HTL+B, "
+      "CTL only, HTL only or B only. A region reached by all three arms is one stretch of sequence that both T-cell arms can recognise and that antibody can reach.",
+      "Regions are ranked by HOW MANY ARMS reach them first, and by region score only within a tier. This is deliberate. Each arm's Priority_Score runs 0-100, but they are not the "
+      "same quantity: the T arms build theirs from allele coverage, agreement, binding and immunogenicity, while the B-cell arm has no alleles and builds its own from agreement, "
+      "profile strength, surface accessibility and synthesisability. Averaging the three would put a number on a comparison the numbers cannot support, so the score is used only "
+      "to break ties inside a tier, which is what it can honestly do.",
+      "Region score = the mean of the Priority_Score of each arm's best peptide, plus 10 for every arm beyond the first (so +10 for a two-arm region, +20 for a three-arm one). "
+      "A two-arm run scores exactly as it did before the B-cell arm existed.",
+      "Coverage is blank for the B-cell arm, because population coverage is a property of allele binding and a B-cell epitope is not allele-restricted."]),
+    ("The B-cell arm: residues to candidates",
+     ["The arm has no alleles, so its finest grain is residue x predictor rather than peptide x allele, and it does not use the T-cell consensus at all.",
+      "Each scale gives every residue a value smoothed over its own window (7 residues for Parker, Karplus-Schulz and Kolaskar-Tongaonkar; 6 for Emini), assigned to the centre "
+      "residue. At the two ends of the protein the window is truncated to what exists rather than left unscored, so an epitope at residue 1 is still reported; those residues are "
+      "flagged in Partial_Window, so a 4-residue mean is never passed off as a 7-residue one.",
+      "A residue is flagged when enough scales put it above their own threshold: any one, a majority (default) or all. Note that all four scales track surface exposure, so they "
+      "agree far more often than four independent predictors would -- 'majority of 4' here is weaker evidence than the same phrase on the T-cell arms.",
+      "Maximal runs of flagged residues become candidate peptides. A run shorter than the minimum length (8 by default) is extended symmetrically if the protein allows it; a run "
+      "longer than the maximum (25) is split into windows stepped across it at half-width, because a 60-residue flagged stretch is not one epitope and cannot be synthesised as one. "
+      "B_Run_Start, B_Run_End and B_Split_From_Run record which run a candidate came from and whether it was split.",
+      "Residues outside the 20 standard amino acids score nothing and are dropped from every window they fall in, rather than being treated as zero.",
+      "B-cell Priority_Score = 100 x (0.35 x agreement + 0.35 x profile strength + 0.20 x surface accessibility + 0.10 x synthesisability). Strength and accessibility are "
+      "percentiles within the run, so they compare candidates with each other and not against an absolute scale.",
+      "These are LINEAR epitopes only. Most neutralising antibodies bind conformational epitopes, which no sequence-only method can see; those need a structure."]),
     ("Host-proteome identity (self-similarity)",
      ["The reference proteome of the host (UniProt, one sequence per gene; human about 20,600 proteins and 11.4 million residues; mouse optional) is downloaded once and indexed.",
       "The unit of comparison is the 9-mer, the part of the peptide held in the MHC groove (the whole peptide for 8-mers). A longer peptide is judged by its best 9-mer window.",
@@ -326,8 +408,11 @@ COLUMNS = [
     ("Cluster_Members", "On a representative: the other peptides of its cluster, SEQ@start."),
     ("In_Panel", "Part of the minimum panel."), ("Panel_Order", "Order in which it was added to the panel."),
     ("Panel_Cum_Coverage", "Population coverage reached when it was added."),
-    ("Region_ID", "Label of the epitope region (R001...)."), ("Region_Type", "CTL+HTL, CTL only or HTL only."), ("Type", "CTL+HTL, CTL only or HTL only."),
-    ("Region_Rank", "Rank of the region (CTL+HTL first, then score)."), ("Region_Score", "Mean Priority_Score of the best CTL and HTL peptide, +10 for CTL+HTL."),
+    ("Region_ID", "Label of the epitope region (R001...)."),
+    ("Region_Type", "Which arms reach the region: CTL+HTL+B, CTL+HTL, CTL+B, HTL+B, CTL only, HTL only or B only."),
+    ("Type", "Which arms reach the region: CTL+HTL+B, CTL+HTL, CTL+B, HTL+B, CTL only, HTL only or B only."),
+    ("Region_Rank", "Rank of the region: most arms present first, then region score within that tier."),
+    ("Region_Score", "Mean Priority_Score of each arm’s best peptide, +10 for every arm beyond the first."),
     ("Sequence", "Protein sequence covered by the region."),
     ("CTL_Peptides", "Class I candidate windows inside the region."), ("HTL_Peptides", "Class II candidate windows inside the region."),
     ("CTL_Best_Peptide", "Best class I peptide of the region."), ("HTL_Best_Peptide", "Best class II peptide of the region."),
@@ -344,13 +429,53 @@ COLUMNS = [
     ("region", "Protein span of its cluster."),
     ("order", "Order of addition to the minimum panel."), ("peptide", "Panel peptide."), ("gain", "Population coverage this peptide adds."),
     ("cumulative_coverage", "Coverage reached so far."), ("new_alleles", "Alleles this peptide newly covers."),
+    # --- B-cell arm
+    ("Arms_Present", "How many arms (CTL, HTL, B-cell) have a candidate in this region. Regions are ranked by this first."),
+    ("B_Parker", "Parker hydrophilicity, mean over a 7-residue window; higher = more hydrophilic."),
+    ("B_Emini", "Emini surface probability for a 6-residue window; 1.0 = as exposed as random sequence."),
+    ("B_Flex", "Karplus-Schulz backbone flexibility, mean over a 7-residue window; 1.0 = average residue."),
+    ("B_Antigenicity", "Kolaskar-Tongaonkar antigenic propensity, mean over a 7-residue window."),
+    ("B_Scales_Above", "How many B-cell scales put this residue above their own threshold."),
+    ("B_Scales_Run", "How many B-cell scales scored this residue or peptide at all."),
+    ("B_Flagged", "The residue met the agreement rule (any / majority / all of the scales that scored it)."),
+    ("B_Agree_Seq", "The highest number of sequence-route scales agreeing at any residue of this peptide."),
+    ("B_Mean_Agree", "Mean number of agreeing scales across the peptide, not just its best residue."),
+    ("B_Margin", "Mean distance of the profiles above their thresholds across the peptide, scaled per tool; the strength term of the priority score."),
+    ("B_Peak_Position", "Position in the protein where the combined profile is highest inside this peptide."),
+    ("B_Run_Start", "First residue of the flagged run this candidate came from."),
+    ("B_Run_End", "Last residue of that run."),
+    ("B_Run_Length", "Length of that run, which can be longer than the candidate when the run was split."),
+    ("B_Split_From_Run", "The flagged run was longer than the maximum length, so it was split into windows and this is one of them."),
+    ("B_Extended", "The flagged run was shorter than the minimum length and was extended symmetrically to reach it."),
+    ("Partial_Window", "At least one residue of this peptide was scored from a window truncated at the start or end of the protein."),
+    ("B_Component_Agreement", "Agreement term of the B-cell priority score, 0-1 (agreeing scales / scales that ran)."),
+    ("B_Component_Strength", "Profile-strength term, 0-1: this candidate's B_Margin as a percentile within the run."),
+    ("B_Component_Accessibility", "Surface-accessibility term, 0-1: the Emini mean as a percentile within the run."),
+    ("B_Component_Synthesis", "Synthesisability term, 0-1: penalties for cysteines, hydrophobicity and non-standard residues. Breaks ties; it does not rank biology."),
+    ("Position", "1-based residue position in the protein (B-cell residue table)."),
+    ("Residue", "The one-letter amino acid at that position."),
+    ("B_Best_Peptide", "The best-ranked linear B-cell candidate in this region."),
+    ("B_Peptides", "How many B-cell candidates fall in this region."),
+    ("B_Priority_Score", "Priority score of the region's best B-cell candidate."),
+    ("B_Coverage", "Always blank: a B-cell epitope is not allele-restricted, so it has no population coverage."),
+    ("Class", "Which arm the row came from: 1 = MHC class I (CTL), 2 = MHC class II (HTL), 3 = B-cell."),
+    ("Arm", "Short name of the arm: CTL, HTL or B."),
+    ("Thr_PARKER", "The Parker cut-off used for this protein: the mean of its own smoothed profile."),
+    ("Thr_EMINI", "The Emini cut-off: fixed at 1.0, the surface probability of a random hexapeptide."),
+    ("Thr_KS", "The Karplus-Schulz cut-off: fixed at 1.0, the average residue's flexibility."),
+    ("Thr_KT", "The Kolaskar-Tongaonkar cut-off: this protein's own mean antigenic propensity, never below 1.0."),
+    ("Mean_B_Parker", "Mean Parker hydrophilicity across this candidate peptide."),
+    ("Mean_B_Emini", "Mean Emini surface probability across this candidate peptide."),
+    ("Mean_B_Flex", "Mean Karplus-Schulz flexibility across this candidate peptide."),
+    ("Mean_B_Antigenicity", "Mean Kolaskar-Tongaonkar antigenic propensity across this candidate peptide."),
+    ("B_Best_Allele", "Always blank: a B-cell epitope is not presented by an MHC allele."),
 ]
 
 # ------------------------------------------------------------------------------------------------ result tiles
 TILES = {
     "peptides": "Distinct peptide sequences scored (windows of the protein, or the peptides you gave).",
     "regions": "Epitope regions: stretches of the protein where candidate peptides overlap.",
-    "dual": "CTL+HTL regions: a class I and a class II candidate overlap, so one stretch of sequence serves both T-cell arms.",
+    "dual": "Regions reached by more than one arm: candidates from two or three of CTL, HTL and B-cell overlap, so one stretch of sequence serves more than one part of the immune response.",
     "panel": "Population coverage reached by the minimum panel, with the number of peptides it needs.",
     "host": "Candidates that look like the host's own proteins: identical (an exact 9-mer) plus near (one mismatch), out of the candidates checked.",
     "time": "Total run time. 'Chained' means the slow tools scored only the pairs the quick tools let through.",
@@ -358,6 +483,10 @@ TILES = {
 
 # ------------------------------------------------------------------------------------------------ glossary
 TERMS = [
+    ("B cell", "", "A lymphocyte that makes antibody. It recognises the antigen's surface directly, not a peptide held by an MHC molecule, which is why the B-cell arm has no alleles."),
+    ("Linear epitope", "continuous epitope", "A stretch of consecutive residues that antibody binds. This is what the B-cell arm predicts, and what a peptide in a construct can present."),
+    ("Conformational epitope", "discontinuous epitope", "Residues brought together by folding but far apart in sequence. Most neutralising antibodies bind these, and no sequence-only method can predict them: they need a 3D structure."),
+    ("Propensity scale", "", "A table giving each amino acid a value, averaged over a window along the sequence. Simple and fully reproducible, but weak individually, which is why four are used together."),
     ("HLA", "Human Leukocyte Antigen", "The human version of the MHC. Genes named HLA-A, -B, -C (class I) and HLA-DR, -DQ, -DP (class II)."),
     ("MHC", "Major Histocompatibility Complex", "Molecules that display peptide fragments on the cell surface for T cells to inspect."),
     ("Allele", "", "One version of a gene. HLA-A*02:01: gene A, allele group 02, protein subtype 01. Thousands exist; people differ in which they carry."),
@@ -409,7 +538,7 @@ SECTIONS_OVERVIEW = [
       "and how immunogenic it looks, combines the answers, weighs them by how common each allele is in the chosen population, checks each candidate against the host's own proteins, "
       "and returns a ranked list of candidate T-cell epitopes, grouped into regions of the protein and reduced to the smallest peptide set that covers the population.",
       "MHC class I (HLA-A, -B, -C) presents peptides of 8-14 residues to CD8 T cells. MHC class II (HLA-DR, -DQ, -DP) presents peptides of 11-25 residues to CD4 T cells. "
-      "A region where both kinds of candidate overlap (CTL+HTL) is usually the first choice for a vaccine.",
+      "A region where candidates of several arms overlap (CTL+HTL, or CTL+HTL+B) is usually the first choice for a vaccine.",
       "Everything runs on your computer. Each prediction program runs as a separate process; the web server never loads torch or TensorFlow.",
       "Not covered: antibody (B-cell) epitopes, class II proteasomal processing, and the safety filters (antigenicity, allergenicity, toxicity, conservation across variants), which are separate steps."]),
     ("The chain of a run, in order",
@@ -477,6 +606,9 @@ dl{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;margin:8px 0}dt{col
 
 
 def _cls_badge(m):
+    # the B-cell arm is not an MHC class: "MHC class B" would be wrong
+    if m["cls"] == "B":
+        return '<span class="badge">B cell (linear)</span>'
     return f'<span class="badge">MHC class {m["cls"]}</span>'
 
 
@@ -488,6 +620,7 @@ def page():
     nav = [("Overview", [("overview", "What it does"), ("chain", "The chain of a run")]),
            ("MHC class I models", [(f"m-{m['key']}", m["name"]) for m in MODELS if m["cls"] == "I"]),
            ("MHC class II models", [(f"m-{m['key']}", m["name"]) for m in MODELS if m["cls"] == "II"]),
+           ("B-cell models (linear)", [(f"m-{m['key']}", m["name"]) for m in MODELS if m["cls"] == "B"]),
            ("Engine methods", [(f"x{i}", t) for i, (t, _) in enumerate(METHODS)]),
            ("Reference", [("columns", "Column headers"), ("tiles", "Result tiles"), ("terms", "Glossary and full forms"), ("sources", "Reference list")])]
     for g, items in nav:
@@ -497,7 +630,7 @@ def page():
     out.append("<h2 id='overview'>What the engine does</h2>" + "".join(f"<p>{E(p)}</p>" for p in SECTIONS_OVERVIEW[0][1]))
     out.append("<h2 id='chain'>The chain of a run, in order</h2><ul>" + "".join(f"<li>{E(p)}</li>" for p in SECTIONS_OVERVIEW[1][1]) + "</ul>")
 
-    for cls, title in (("I", "MHC class I models"), ("II", "MHC class II models")):
+    for cls, title in (("I", "MHC class I models"), ("II", "MHC class II models"), ("B", "B-cell models (linear)")):
         out.append(f"<h2>{title}</h2>")
         for m in (x for x in MODELS if x["cls"] == cls):
             out.append(f"<div class='model' id='m-{m['key']}'><h3>{E(m['name'])} {E(m['version'])}{_cls_badge(m)}</h3>"

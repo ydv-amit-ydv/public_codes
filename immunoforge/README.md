@@ -16,6 +16,7 @@ environment variables are all still found and used if that is what is on disk.
 | What | Status |
 |---|---|
 | **Pipeline** tab: one form, nine models, chained, filters, per-peptide summary | working |
+| **B-cell arm**: linear epitopes from sequence, four propensity scales (`bcell_scales.py`) | working (stage 1; values not yet checked against IEDB) |
 | **Simulation** tab: epitopes → T/B/antibody response over months (`immune_sim/`) | working, validated out-of-sample |
 | NetMHCpan 4.2: binding affinity + eluted ligand (`MHC1/BA_EL_scripts/`) | working, runs in parallel |
 | MixMHCpred 3.0: presentation (`MHC1/BA_EL_scripts/`) | working (reproduces the authors' test output) |
@@ -29,7 +30,7 @@ environment variables are all still found and used if that is what is on disk.
 
 Third-party predictors are licensed separately and are not stored here.
 
-## The Pipeline tab: both T-cell arms in one run
+## The Pipeline tab: all three arms in one run
 
 One form. Paste a protein / FASTA (or a list of peptides), and the page runs **MHC class I (CTL, CD8)** and **MHC class II (HTL, CD4)**
 on it in one job. Each arm has its own fragment sizes (all the sizes the models accept are ticked: 8-14 for class I, 11-25 for class II),
@@ -49,8 +50,10 @@ A small **?** beside every parameter explains it and gives its default.
    peptide from two sizes of a loose list, or one shared by two input peptides) are predicted once and mapped back to **every** place they came
    from; the preview shows how many were merged.
 2. **Each arm** runs its models, then the consensus step (see below): votes, agreement, population-weighted coverage, priority score.
-3. **Regions.** Candidates of both classes are grouped by position into labelled regions: **CTL+HTL** (a class I and a class II candidate
-   overlap), **CTL only**, **HTL only**; CTL+HTL regions rank first. Each peptide table carries its `Region_ID`.
+3. **Regions.** Candidates of every arm are grouped by position into labelled regions: **CTL+HTL+B**, **CTL+HTL**, **CTL+B**, **HTL+B**,
+   **CTL only**, **HTL only**, **B only**. Regions are ranked by **how many arms reach them** first, and by region score only within a tier,
+   because the arms score different quantities (the B-cell arm has no alleles, so no population coverage) and averaging them would put a
+   number on a comparison the numbers cannot support. Each peptide table carries its `Region_ID`.
 4. **Outputs.** The page shows the regions, the candidates and every value per class, the funnel and suggestions, and a downloads tab:
    `report.html` (one self-contained summary page with a map of the protein), `regions.csv`, per class the master CSV (every tool value, vote,
    agreement count and consensus for every peptide x allele), peptides, candidates, minimum panel, run details, one CSV per model, and one zip
@@ -183,6 +186,45 @@ copied by hand:
    **Drop the non-antigens** then removes everything below the threshold from the boxes - 0.4 is
    VaxiJen's own for the protein model, 0.5 for tumour and some virus models.
 5. **Build**, with the construct, its coverage and its junctions recomputed from what survived.
+
+## The B-cell arm: linear epitopes, from sequence
+
+The third arm answers "where would antibody bind?", and it is shaped differently from the two T-cell
+arms because a B-cell epitope has no MHC and no allele. Its finest grain is **residue x predictor**
+rather than peptide x allele, so it has no %Rank, no promiscuity over alleles and no population
+coverage, and it does not use `consensus.py` at all (`consensus_b.py` reimplements only the voting
+that genuinely transfers, and guarantees the same output contract so regions, the results tables,
+**+ Basket** and the downloads consume it unchanged).
+
+Four published propensity scales, all shipped with the engine and needing nothing installed:
+**Parker** (hydrophilicity, 7-residue window), **Emini** (surface accessibility, a 6-residue
+*product*), **Karplus-Schulz** (backbone flexibility, 7) and **Kolaskar-Tongaonkar** (antigenic
+propensity, 7, thresholded at the protein's own mean but never below 1.0).
+
+- Each residue is flagged when enough scales put it above their own threshold (any / majority / all).
+  **All four track surface exposure**, so they agree far more often than four independent predictors
+  would: "majority of 4" here is weaker evidence than the same phrase on a T-cell arm, and the run
+  says so when more than half the protein is flagged.
+- Runs of flagged residues become candidates: shorter than the minimum are extended symmetrically,
+  longer than the maximum are split into stepped windows, because a 60-residue flagged stretch is not
+  one epitope and cannot be synthesised as one. `B_Run_*` and `B_Split_From_Run` record which run each
+  came from. Windows truncated at a terminus are marked `Partial_Window`, so a 4-residue mean is never
+  passed off as a 7-residue one.
+- Candidates reach the **Construct** tab's B-cell box through the same basket as the T arms.
+
+**Two honest limits.** These are *linear* epitopes; most neutralising antibodies bind conformational
+epitopes, which no sequence-only method can see. And the scales' per-residue values have **not** been
+checked against IEDB's own output -- there is no offline reference to check them against. The window
+arithmetic and each scale's defining invariant are pinned by `test_bcell.py`; the values are not. One
+discrepancy is already known and handled: the Emini table shipped here has a geometric mean of 0.584
+rather than the published 0.37, so it is probably not Janin's original table. Because the score is a
+product, the normaliser is derived from the table's own geometric mean, which keeps the method's
+defining property (a random hexapeptide scores exactly 1.0) true whatever the table holds, so
+candidate calling is sound; how Emini ranks one residue against another is not verified, and every run
+that uses it says so.
+
+BepiPred-3.0 and a structure sub-arm (ElliPro and DiscoTope-3.0, through `epitope-compare`) attach at
+marked seams; see `DESIGN_BCELL.md`.
 
 ## The Construct tab: assemble, check, screen
 

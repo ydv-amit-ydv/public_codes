@@ -3,8 +3,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Immunoforge</title>
 <style>
-:root{--bg:#fff;--fg:#1c2330;--muted:#5b6678;--card:#f5f7fa;--line:#d5dbe5;--nav:#1f2740;--acc:#3b6fe0;--ok:#1e8a4c;--bad:#c0392b;--warn:#a86a00;--pass:#e3f6e9;--bar:#e3e8f0;--ctl:#2f6fdb;--htl:#d9822b;--dual:#1e8a4c}
-@media (prefers-color-scheme:dark){:root{--bg:#141a26;--fg:#e6eaf2;--muted:#9aa6bb;--card:#1c2433;--line:#32405a;--nav:#0d1220;--acc:#6b95ff;--ok:#4ccf86;--bad:#ff7b6b;--warn:#f0b24a;--pass:#173a28;--bar:#2a3550;--ctl:#6b95ff;--htl:#f0a35a;--dual:#4ccf86}}
+:root{--bg:#fff;--fg:#1c2330;--muted:#5b6678;--card:#f5f7fa;--line:#d5dbe5;--nav:#1f2740;--acc:#3b6fe0;--ok:#1e8a4c;--bad:#c0392b;--warn:#a86a00;--pass:#e3f6e9;--bar:#e3e8f0;--ctl:#2f6fdb;--htl:#d9822b;--dual:#1e8a4c;--bcell:#8b5cc7;--tri:#b8336a}
+@media (prefers-color-scheme:dark){:root{--bg:#141a26;--fg:#e6eaf2;--muted:#9aa6bb;--card:#1c2433;--line:#32405a;--nav:#0d1220;--acc:#6b95ff;--ok:#4ccf86;--bad:#ff7b6b;--warn:#f0b24a;--pass:#173a28;--bar:#2a3550;--ctl:#6b95ff;--htl:#f0a35a;--dual:#4ccf86;--bcell:#b98ae0;--tri:#e86a98}}
 *{box-sizing:border-box}
 body{font:14px/1.45 system-ui,sans-serif;margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg)}
 nav{background:var(--nav);color:#fff;padding:6px 12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -38,6 +38,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .card{border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:14px;background:var(--card)}
 .arm{border:1px solid var(--line);border-left:4px solid var(--ctl);border-radius:6px;background:var(--bg);margin:8px 0;padding:8px 10px}
 .arm.c2{border-left-color:var(--htl)}
+.arm.c3{border-left-color:var(--bcell)}
 .arm.off .armbody{display:none}
 .arm.off{opacity:.65}
 .armhead{display:flex;align-items:center;gap:8px;font-weight:600}
@@ -72,7 +73,7 @@ tr.pass{background:var(--pass)}
 .panelgrid .panelnote{padding:0 10px 8px;line-height:1.35}
 .cov{display:inline-block;width:70px;height:8px;background:var(--bar);border-radius:4px;vertical-align:middle;margin-right:5px;overflow:hidden}
 .cov i{display:block;height:100%;background:var(--acc)}
-.tag{display:inline-block;border-radius:10px;padding:0 8px;font-size:12px;color:#fff}.tag.dual{background:var(--dual)}.tag.ctl{background:var(--ctl)}.tag.htl{background:var(--htl)}
+.tag{display:inline-block;border-radius:10px;padding:0 8px;font-size:12px;color:#fff}.tag.dual{background:var(--dual)}.tag.ctl{background:var(--ctl)}.tag.htl{background:var(--htl)}.tag.bcell{background:var(--bcell)}.tag.tri{background:var(--tri)}
 .seq{font-family:ui-monospace,monospace}
 .vd{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:2px;background:var(--bar)}.vd.y{background:var(--ok)}.vd.n{background:var(--bad);opacity:.55}
 tr.rowc{cursor:pointer} tr.rowc:hover{background:var(--bar)}
@@ -127,7 +128,7 @@ details>summary{cursor:pointer}
 MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF</textarea>
   <div style="margin-top:4px"><input type="file" id="file" accept=".txt,.fa,.fasta,.pep"> <span class="muted sm">or load a file</span></div>
 
-  <h3>2 &middot; T-cell arms <span class="q" data-h="arms">?</span></h3>
+  <h3>2 &middot; Prediction arms <span class="q" data-h="arms">?</span></h3>
   <div id="arms"></div>
 
   <h3>3 &middot; Strategy <span class="q" data-h="strategy">?</span></h3>
@@ -813,7 +814,10 @@ const HELP = {
  sim_res: "How finely the result is sampled for the plot and the CSV. The integrator is adaptive, so this changes the <b>size of the output</b>, not the accuracy. One step is 8 h internally, as in C-ImmSim.",
  sim_repl: "Tick for a live pathogen or a replicating vaccine: the antigen multiplies in vivo rather than only decaying.",
  mode: "<b>Cut a protein</b>: every window of the sizes you tick is predicted (identical windows are predicted once). <b>Peptides as given</b>: one peptide per line, used exactly. <b>Many peptides, cut each</b>: give any number of peptides and every one is cut into all the sizes you tick that fit inside it, so a 20-mer from the literature becomes its 9-mers, 10-mers and so on; each window keeps the name of the peptide it came from and its offset in it, and a peptide shorter than every chosen size is used whole. NetCTLpan and NetChop need to know where a peptide sits in a longer sequence, because cleavage depends on the residues around it. They are therefore switched off for <b>Peptides as given</b>, whose peptides carry no position, but they <b>do</b> run for <b>Many peptides, cut each</b>, where every window is scored against the parent peptide it was cut from. The flanks there are short, so each window is reported with how many real residues it had on either side (<code>Flank_N</code>, <code>Flank_C</code>) and whether the bond NetChop scores had anything downstream of it at all (<code>Cterm_Context</code>: full, partial, or none). A window flush with its parent's end scores against the network's padding rather than a sequence, so treat &quot;none&quot; as missing rather than low.",
- arms: "<b>MHC class I</b> peptides are shown to CD8 (killer) T cells, <b>class II</b> peptides to CD4 (helper) T cells. Both are on by default; where a class I and a class II candidate overlap, the region is labelled <b>CTL+HTL</b>.",
+ arms: "<b>MHC class I</b> peptides are shown to CD8 (killer) T cells, <b>class II</b> peptides to CD4 (helper) T cells, and the <b>B-cell</b> arm predicts linear epitopes that antibody binds directly, with no MHC and no allele. The two T-cell arms are on by default; where candidates of several arms overlap, the region is labelled <b>CTL+HTL</b>, <b>CTL+HTL+B</b> and so on, and regions are ranked by how many arms reach them.",
+ b_models: "Four published propensity scales, each a value per amino acid averaged along the sequence: <b>Parker</b> (hydrophilicity), <b>Emini</b> (surface accessibility), <b>Karplus-Schulz</b> (backbone flexibility) and <b>Kolaskar-Tongaonkar</b> (antigenic propensity, fitted to known epitopes). They ship with the engine and need nothing installed. Each is weak on its own, which is why they vote together.",
+ b_min_agree: "How many scales must put a residue above their own threshold before it counts. Each scale has its own cut-off: Parker and Kolaskar-Tongaonkar use this protein\'s own mean (Kolaskar never below 1.0), Emini and Karplus-Schulz use 1.0, the value of an average residue. Note that all four track surface exposure, so they agree far more often than four independent predictors would: a majority here is weaker evidence than a majority on a T-cell arm.",
+ b_length: "Runs of flagged residues become candidate peptides. A run shorter than the minimum is extended symmetrically if the protein allows it; a run longer than the maximum is split into overlapping windows, because a long flagged stretch is not one epitope and cannot be synthesised as one. Linear B-cell epitopes are typically 12-20 residues.",
  sizes1: "Peptide lengths cut from the protein. All lengths the models accept are ticked: 8-14 for class I (most epitopes are 9-10). Fewer sizes = faster.",
  sizes2: "Window lengths for class II. 11-25 are ticked; the binding core is 9 aa, longer windows add flanks. Fewer sizes = faster.",
  alleles: "The HLA alleles to predict for. The population preset lists the most common alleles of each locus (together about 80 % of haplotypes); coverage is always computed against the full population file, not only these.",
@@ -916,7 +920,13 @@ const ARMS = {
  2: {title: "MHC class II", tag: "HTL", who: "CD4 T cells", sizes: [11,12,13,14,15,16,17,18,19,20,21,22,23,24,25], models: [
       ["netmhciipan_el", "NetMHCIIpan", "eluted ligand (EL)", "iedb_bundle_ii"], ["netmhciipan_ba", "NetMHCIIpan", "binding affinity (BA)", "iedb_bundle_ii"],
       ["mixmhc2pred", "MixMHC2pred 2.1", "ligand prediction", "mixmhc2pred"], ["cd4episcore", "CD4episcore", "CD4 immunogenicity", "iedb_bundle_ii"],
-      ["tlimmuno2", "TLimmuno2", "CD4 immunogenicity (pair)", "tlimmuno2"], ["immuscope", "ImmuScope-IM", "CD4 immunogenicity (pair)", "immuscope"]]}
+      ["tlimmuno2", "TLimmuno2", "CD4 immunogenicity (pair)", "tlimmuno2"], ["immuscope", "ImmuScope-IM", "CD4 immunogenicity (pair)", "immuscope"]]},
+ // The B-cell arm has no alleles, no fragment sizes, no funnel and no per-tool filters:
+ // it scores residues, not peptide x allele pairs. kind:"bcell" makes buildArms give it
+ // its own body instead of the allele-based one.
+ 3: {title: "B cell", tag: "B", who: "antibody (linear epitopes)", kind: "bcell", sizes: [], models: [
+      ["parker", "Parker", "hydrophilicity", null], ["emini", "Emini", "surface accessibility", null],
+      ["ks", "Karplus-Schulz", "backbone flexibility", null], ["kt", "Kolaskar-Tongaonkar", "antigenic propensity", null]]}
 };
 const FILTERS = {
  1: [["rank_el_max","NetMHCpan %Rank EL ≤",0.1,0],["rank_ba_max","NetMHCpan %Rank BA ≤",0.1,0],["aff_max","NetMHCpan affinity ≤ (nM)",50,0],["mix_rank_max","MixMHCpred %Rank ≤",0.1,0],
@@ -933,6 +943,28 @@ let POP = null;
 for (const c of [1, 2, "s1", "s2"]) { const s = store.get("alleles" + c); if (s) { try { SELS[c] = JSON.parse(s) } catch(e){} } }
 const mode = () => document.querySelector("input[name=mode]:checked").value;
 
+function bcellBody(){
+  const A = ARMS[3];
+  const models = A.models.map(([k, name, what]) =>
+    `<label class="i"><span class="dot" style="background:#3c3"></span><input type="checkbox" id="m_${k}" checked> <b>${name}</b> <span class="muted sm">${what}</span>${Q("m_" + k)}</label>`).join("");
+  return `<div class="arm c3" id="arm3"><div class="armhead"><label><input type="checkbox" id="en3"> <span class="tag bcell">${A.tag}</span> ${A.title} <span class="muted" style="font-weight:400">${A.who}</span></label></div>
+   <div class="armbody">
+    <div class="sub">Predictors ${Q("b_models")}</div>${models}
+    <div class="sub">Agreement ${Q("b_min_agree")}</div>
+    <select id="b_min_agree" style="width:100%">
+      <option value="any">Any one scale above its threshold</option>
+      <option value="majority" selected>A majority of the scales (recommended)</option>
+      <option value="all">All of them</option></select>
+    <div class="sub">Epitope length ${Q("b_length")}</div>
+    <div class="grid2"><span>Shortest (aa)</span><input type="number" id="b_min_length" value="8" min="4" max="40" step="1">
+     <span>Longest (aa)</span><input type="number" id="b_max_length" value="25" min="4" max="60" step="1"></div>
+    <div class="box sm" style="margin-top:8px">These are <b>linear</b> epitopes, predicted from sequence alone. Most neutralising
+     antibodies bind <b>conformational</b> epitopes, which no sequence-only method can see &mdash; those need a 3D structure.
+     All four scales track surface exposure, so they agree far more often than four independent predictors would: treat
+     &ldquo;majority&rdquo; here as weaker evidence than the same word on the T-cell arms.</div>
+    <div class="bad sm" id="nr3"></div>
+   </div></div>`;
+}
 function buildArms(){
   $("arms").innerHTML = [1, 2].map(c => {
     const A = ARMS[c];
@@ -957,7 +989,7 @@ function buildArms(){
       <div id="fbuild${c}" style="display:none"></div>
       <div class="bad sm" id="nr${c}"></div>
      </div></div>`;
-  }).join("");
+  }).join("") + bcellBody();
   $("filters").innerHTML = [1, 2].map(c => `<div class="sub">${ARMS[c].title}</div><div class="grid2">` +
      FILTERS[c].map(([k, l, st, mn]) => `<span>${l}</span><input type="number" id="f_${k}" step="${st}" ${mn === 0 ? 'min="0"' : ""} placeholder="off">`).join("") + "</div>").join("");
   for (const c of [1, 2]) {
@@ -970,6 +1002,11 @@ function buildArms(){
     $("fmode" + c).onchange = () => { FUN[c].mode = $("fmode" + c).value; drawFunnel(c); queuePreview(); };
     drawFunnel(c);
   }
+  // the B arm: enable switch plus its own four controls, none of which the T arms have
+  $("en3").onchange = () => { $("arm3").classList.toggle("off", !$("en3").checked); queuePreview(); };
+  $("arm3").classList.toggle("off", !$("en3").checked);
+  document.querySelectorAll("#arm3 input[type=checkbox][id^=m_]").forEach(b => b.onchange = queuePreview);
+  ["b_min_agree", "b_min_length", "b_max_length"].forEach(k => { $(k).onchange = queuePreview; $(k).oninput = queuePreview; });
   $("iedb_mask").onchange = () => { $("iedb_pos").style.display = $("iedb_mask").value == "custom" ? "" : "none"; queuePreview(); };
   $("iedb_pos").oninput = queuePreview; $("nii_version").onchange = queuePreview;
   document.querySelectorAll("#filters input").forEach(i => i.oninput = queuePreview);
@@ -1127,7 +1164,15 @@ function advRules(){
   num("r_validated_bonus","validated_bonus");
   return o;
 }
+function bcellParams(){
+  const n = id => { const v = $(id).value; return v === "" ? null : +v; };
+  const a = {enabled: $("en3").checked, models: {}};
+  ARMS[3].models.forEach(([k]) => a.models[k] = $("m_" + k).checked);
+  a.rules = {b_min_agree: $("b_min_agree").value, b_min_length: n("b_min_length"), b_max_length: n("b_max_length")};
+  return a;
+}
 function armParams(c){
+  if (ARMS[c].kind == "bcell") return bcellParams();
   const n = id => { const v = $(id).value; return v === "" ? null : +v; };
   const a = {enabled: $("en" + c).checked, alleles: SELS[c].slice(), lengths: [...document.querySelectorAll(".sz" + c + ":checked")].map(x => +x.value),
              chain: FUN[c].mode == "auto", funnel: {mode: FUN[c].mode, stages: FUN[c].stages.map(s => ({models: s.models.slice(), pass: Object.fromEntries(Object.entries(s.pass).filter(([k, v]) => v !== undefined))}))}, models: {}, filters: {}};
@@ -1139,7 +1184,7 @@ function armParams(c){
 function params(){
   const panel = $("wetpanel").value.trim();
   const base = {reuse: $("reuse").checked, profile: $("profile").value || undefined, text: $("text").value, mode: mode(), preset: $("strat").value || "balanced", rules: advRules(), title: $("title").value,
-          c1: armParams(1), c2: armParams(2)};
+          c1: armParams(1), c2: armParams(2), c3: armParams(3)};
   if (panel) { base.panel = panel; base.c1.panel = panel; base.c2.panel = panel; }
   return base;
 }
@@ -1152,6 +1197,15 @@ function applyParams(p){
   set("r_rank_by", r.rank_by); set("r_bind_min_agree", r.bind_min_agree); set("r_imm_min_agree", r.imm_min_agree); set("r_bind_rank_max", r.bind_rank_max);
   set("r_imm_top_q", r.imm_top_q == null ? null : r.imm_top_q * 100); set("r_min_alleles", r.min_alleles); set("r_min_coverage", r.min_coverage == null ? null : r.min_coverage * 100);
   set("r_panel_target", r.panel_target == null ? null : r.panel_target * 100); set("r_collapse", r.collapse == null ? "" : (r.collapse ? "1" : "0")); set("r_cluster_by", r.cluster_by); set("r_host_mode", r.host_mode);
+  const b = p.c3;
+  if (b) {
+    $("en3").checked = b.enabled !== false; $("arm3").classList.toggle("off", b.enabled === false);
+    for (const [k, v] of Object.entries(b.models || {})) if ($("m_" + k)) $("m_" + k).checked = v;
+    const br = b.rules || {};
+    if (br.b_min_agree) $("b_min_agree").value = br.b_min_agree;
+    if (br.b_min_length != null) $("b_min_length").value = br.b_min_length;
+    if (br.b_max_length != null) $("b_max_length").value = br.b_max_length;
+  } else if ($("en3")) { $("en3").checked = false; $("arm3").classList.add("off"); }
   for (const c of [1, 2]) {
     const a = p["c" + c]; if (!a) { $("en" + c).checked = false; continue; }
     $("en" + c).checked = a.enabled !== false; $("arm" + c).classList.toggle("off", a.enabled === false);
@@ -1198,6 +1252,11 @@ async function doPreview(){
   if (d.hint) { $("preview").innerHTML = `<span class="muted">${esc(d.hint)}</span>`; $("run").disabled = true; return; }
   let h = "";
   for (const [k, v] of Object.entries(d.classes || {})) {
+    if (k == "c3") {    // residues x scales, with no alleles to multiply by
+      h += `<div><span class="tag bcell">B</span> <b>${f0(v.n_residues)}</b> residues over <b>${v.n_proteins}</b> protein(s) ` +
+           `&times; <b>${v.n_scales}</b> scale(s) <span class="muted">(no alleles: a B-cell epitope is not MHC-restricted)</span></div>`;
+      continue;
+    }
     const dup = v.n_windows - v.n_peptides;
     h += `<div><span class="tag ${k == "c1" ? "ctl" : "htl"}">${k == "c1" ? "CTL" : "HTL"}</span> <b>${f0(v.n_peptides)}</b> unique peptides` +
          (dup > 0 ? ` <span class="muted">(${f0(dup)} duplicate windows predicted once)</span>` : "") + ` &times; <b>${v.n_alleles}</b> alleles</div>`;
@@ -1277,6 +1336,14 @@ function stopPolling(msg){
 /* ---------- results ---------- */
 let REPORT = null, MAIN = "regions", SUB = "candidates", DATA = null, TABLE = "regions", sortKey = null, sortDir = 1;
 const CACHE = {};
+const ARM_TAG = {"1": "CTL", "2": "HTL", "3": "B"};
+const ARM_TAB = {"1": "CTL \u00b7 class I peptides", "2": "HTL \u00b7 class II peptides", "3": "B cell \u00b7 linear epitopes"};
+const ARM_LONG = {"1": "CTL \u00b7 MHC class I", "2": "HTL \u00b7 MHC class II", "3": "B cell \u00b7 linear epitopes"};
+const ARM_DL = {"1": "CTL \u00b7 class I", "2": "HTL \u00b7 class II", "3": "B cell \u00b7 linear"};
+// region label -> colour class. A region reached by all three arms gets its own colour;
+// the two-arm combinations share "dual", because what the colour says is "more than one arm".
+const TYPE_CLASS = {"CTL+HTL+B": "tri", "CTL+HTL": "dual", "CTL+B": "dual", "HTL+B": "dual",
+                    "CTL only": "ctl", "HTL only": "htl", "B only": "bcell"};
 const CLASSES = () => Object.keys(REPORT.classes);
 const kpi = (v, l, h) => `<div class="kpi"><b>${v}</b><span>${l}${h ? ` <span class="q" data-h="tile:${h}" tabindex="0">?</span>` : ""}</span></div>`;
 const dl = (t, extra = "") => `api/jobs/${JOB}/csv?table=${t}${extra}`;
@@ -1287,11 +1354,12 @@ async function loadResults(d){
   for (const k in CACHE) delete CACHE[k];
   const cl = CLASSES();
   let k = kpi(f0(s.peptides), "unique peptides scored", "peptides");
-  if (REPORT.dual) k += kpi(f0(s.regions), "epitope regions", "regions") + kpi(f0(s.regions_dual), "CTL+HTL regions", "dual");
+  if (REPORT.dual) k += kpi(f0(s.regions), "epitope regions", "regions") + kpi(f0(s.regions_dual), "multi-arm regions", "dual");
   for (const c of cl) {
     const h = REPORT.classes[c].consensus.headline, pan = REPORT.classes[c].consensus.panel, last = pan.length ? pan[pan.length - 1] : null;
-    const tag = c == "1" ? "CTL" : "HTL";
+    const tag = ARM_TAG[c] || c;
     if (h.host && h.host.checked) k += kpi(`${h.host.identical + h.host.near}/${h.host.checked}`, `${tag} candidates like host proteins (${h.host.identical} identical, ${h.host.near} near)`, "host");
+    if (c == "3") { k += kpi(f0(h.candidates), "B-cell candidates"); continue; }   // no alleles, so no panel coverage
     k += kpi(f0(h.regions), `${tag} regions`) + kpi(last ? pct(last.cumulative_coverage) : "-", `${tag} panel coverage (${pan.length} peptides)`, "panel");
   }
   $("kpis").innerHTML = k + kpi(fmtT(s.seconds), s.chained ? "run time, chained" : "run time", "time");
@@ -1304,7 +1372,7 @@ async function loadResults(d){
     const d = await r.json(); if (!r.ok) { $("rr_msg").textContent = d.error; return; }
     startPolling(d.id);
   };
-  const tabs = [["regions", "Regions"]].concat(cl.map(c => [c, c == "1" ? "CTL · class I peptides" : "HTL · class II peptides"]), [["insight", "Funnel & suggestions"], ["downloads", "Downloads"]]);
+  const tabs = [["regions", "Regions"]].concat(cl.map(c => [c, ARM_TAB[c] || c]), [["insight", "Funnel & suggestions"], ["downloads", "Downloads"]]);
   $("maintabs").innerHTML = tabs.map(([k2, l]) => `<button class="b" data-m="${k2}">${l}</button>`).join("");
   document.querySelectorAll("#maintabs button").forEach(b => b.onclick = () => setMain(b.dataset.m));
   setMain(REPORT.dual || cl.length > 1 ? "regions" : cl[0]);
@@ -1334,19 +1402,27 @@ async function loadTable(){
 $("onlyPass").onchange = renderTable; $("tfilter").oninput = renderTable;
 const isT = v => v === true || v === "True";
 function passing(r){
-  if (MAIN == "regions") return r.Type == "CTL+HTL";
+  if (MAIN == "regions") return (r.Arms_Present || 0) > 1;
   if (SUB == "peptides") return isT(r.Candidate);
-  if (SUB == "master") return isT(r.Pair_Candidate);
+  // the B arm's "master" is the residue table, whose pass mark is the agreement flag
+  if (SUB == "master") return MAIN == "3" ? isT(r.B_Flagged) : isT(r.Pair_Candidate);
   return true;
 }
 const SHOW = {
-  regions: ["Region_Rank","Region_ID","Type","Protein","Start","End","Sequence","Region_Score","CTL_Best_Peptide","CTL_Coverage","HTL_Best_Peptide","HTL_Coverage","In_Panel","Synthesis_Notes"],
+  regions: ["Region_Rank","Region_ID","Type","Arms_Present","Protein","Start","End","Sequence","Region_Score","CTL_Best_Peptide","CTL_Coverage","HTL_Best_Peptide","HTL_Coverage","B_Best_Peptide","In_Panel","Synthesis_Notes"],
   candidates: ["Priority_Rank","Peptide","Region_ID","Region_Type","Region","Length","Best_Allele","N_Alleles_Candidate","Coverage_Candidate","Agree_Fraction_PopW","Host_Self","Host_Best_Identity","Host_Best_Protein","Bind_Consensus_Best","Imm_TopPct_Best","Cluster_Size","In_Panel","Synthesis_Notes"],
   peptides: ["Priority_Rank","Peptide","Region_ID","Start","Length","Candidate","Best_Allele","N_Alleles_Binder","Coverage_Binder","Agree_Fraction_PopW","Bind_Consensus_PopW","Imm_TopPct_Best","Host_Self","Host_Best_Identity","Priority_Score","In_Panel"]
 };
+// The B-cell arm's tables have none of the allele columns and several of their own, so
+// they get their own lists; "master" here is the residue table, not peptide x allele.
+const SHOW_B = {
+  candidates: ["Priority_Rank","Peptide","Region_ID","Region_Type","Start","End","Length","B_Agree_Seq","B_Scales_Run","B_Margin","Priority_Score","B_Component_Agreement","B_Component_Strength","B_Component_Accessibility","B_Component_Synthesis","Cluster_Size","Partial_Window","Synthesis_Notes"],
+  peptides: ["Priority_Rank","Peptide","Region_ID","Start","End","Length","Candidate","B_Agree_Seq","B_Scales_Run","B_Margin","Priority_Score","B_Run_Start","B_Run_End","B_Run_Length","B_Split_From_Run","B_Extended","Partial_Window","Cluster_ID","Cluster_Size"],
+  master: ["Protein","Position","Residue","B_Parker","B_Emini","B_Flex","B_Antigenicity","B_Scales_Above","B_Scales_Run","B_Flagged","Partial_Window"]
+};
 function cell(c, v){
   if (v == null) return "";
-  if (c == "Type" || c == "Region_Type") return v ? `<span class="tag ${v == "CTL+HTL" ? "dual" : v == "CTL only" ? "ctl" : "htl"}">${esc(v)}</span>` : "";
+  if (c == "Type" || c == "Region_Type") return v ? `<span class="tag ${TYPE_CLASS[v] || "dual"}">${esc(v)}</span>` : "";
   if (c.endsWith("Peptide") || c == "Sequence") return `<span class="seq">${esc(v)}</span>`;
   if (c.includes("Coverage_") || c == "CTL_Coverage" || c == "HTL_Coverage") return typeof v == "number" ? `<span class="cov"><i style="width:${Math.round(100 * v)}%"></i></span>${pct(v)}` : esc(v);
   if (c == "Agree_Fraction_PopW" || c == "Agree_Fraction" || c == "Allele_Freq") return pct(v);
@@ -1362,7 +1438,8 @@ function renderTable(){
   const q = $("tfilter").value.trim().toLowerCase();
   if (q) rows = rows.filter(r => Object.values(r).some(v => String(v).toLowerCase().includes(q)));
   if (sortKey) rows.sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : a[sortKey] < b[sortKey] ? -1 : 0) * sortDir);
-  const cols = SHOW[TABLE] ? SHOW[TABLE].filter(c => DATA.columns.includes(c)) : DATA.columns;
+  const want = (MAIN == "3" && SHOW_B[TABLE]) || SHOW[TABLE];
+  const cols = want ? want.filter(c => DATA.columns.includes(c)) : DATA.columns;
   const click = TABLE == "regions" || TABLE == "candidates" || TABLE == "peptides";
   $("tnote").textContent = `${f0(rows.length)} rows shown` + (DATA.total > DATA.shown ? ` (the first ${f0(DATA.shown)} of ${f0(DATA.total)}, best first; download the CSV for all)` : "") +
     (click ? (TABLE == "regions" ? " - click a row for the peptides in the region" : " - click a row for every tool and allele") : "") + " - click a header to sort";
@@ -1408,7 +1485,7 @@ async function toggleDetail(tr, r, ncol){
 function renderInsight(){
   let h = "";
   for (const c of CLASSES()) {
-    const cons = REPORT.classes[c].consensus, sg = cons.suggestions, top = cons.funnel[0].n || 1, tag = c == "1" ? "CTL · MHC class I" : "HTL · MHC class II";
+    const cons = REPORT.classes[c].consensus, sg = cons.suggestions, top = cons.funnel[0].n || 1, tag = ARM_LONG[c] || c;
     h += `<h3 style="margin-top:20px">${tag}</h3><div class="muted sm">Tools: ${esc(cons.tools.map(t => t.label).join(", "))}. Coverage by ${esc(cons.coverage_metric)}.</div>`;
     const fz = (REPORT.classes[c].details.input || {}).funnel;
     if (fz && fz.mode == "manual" && fz.stats && fz.stats.length) h += `<div class="sub">Your funnel, as it ran</div><table><tr><th>Stage</th><th>Models</th><th>Then</th><th>Pairs in</th><th>Pairs on</th><th>Peptides in</th><th>Peptides on</th><th>Seconds</th></tr>` +
@@ -1431,8 +1508,8 @@ function renderDownloads(){
   let h = `<div class="sub">Everything</div><a class="dl big" href="${dl("report", "&inline=1")}" target="_blank">Summary page (html)</a><a class="dl" href="${dl("bundle")}">All outputs (zip)</a>`;
   if (REPORT.dual) h += `<a class="dl" href="${dl("regions")}">Regions (csv)</a>`;
   for (const c of CLASSES()) {
-    const tag = c == "1" ? "CTL · class I" : "HTL · class II", q = `&cls=${c}`;
-    h += `<div class="sub">${tag}</div><a class="dl" href="${dl("master", q)}">Every value, peptide × allele (csv)</a><a class="dl" href="${dl("peptides", q)}">Peptides</a><a class="dl" href="${dl("candidates", q)}">Candidates</a><a class="dl" href="${dl("panel", q)}">Minimum panel</a><a class="dl" href="${dl("details", q)}">Run details (json)</a>`;
+    const tag = ARM_DL[c] || c, q = `&cls=${c}`;
+    h += `<div class="sub">${tag}</div><a class="dl" href="${dl("master", q)}">${c == "3" ? "Every value, per residue (csv)" : "Every value, peptide × allele (csv)"}</a><a class="dl" href="${dl("peptides", q)}">Peptides</a><a class="dl" href="${dl("candidates", q)}">Candidates</a>` + (c == "3" ? "" : `<a class="dl" href="${dl("panel", q)}">Minimum panel</a>`) + `<a class="dl" href="${dl("details", q)}">Run details (json)</a>`;
     h += `<div class="muted sm" style="margin-top:6px">One file per model: ` + REPORT.classes[c].consensus.tools.map(t => `<a class="dl" href="${dl("model", `&cls=${c}&key=${t.key}`)}">${esc(t.label)}</a>`).join("") + "</div>";
   }
   $("downloads").innerHTML = h;
@@ -1571,7 +1648,7 @@ function renderRuns(){
   const rows = RUNS.filter(r => (!k || (k == "star" ? r.starred : r.kind == k)) && (!q || JSON.stringify([r.name, r.notes, r.input, r.model]).toLowerCase().includes(q)));
   $("pj_tbl").innerHTML = "<tr><th></th><th>Name</th><th>Type</th><th>Date</th><th>Input</th><th>Result</th><th>State</th><th>Time</th><th>Size</th><th></th></tr>" + rows.map(r => {
     const s = r.summary || {}, inp = r.input || {};
-    const type = r.kind == "single" ? `single: ${esc(r.model || "")}` : (r.classes || []).map(c => c == "c1" ? "CTL" : "HTL").join(" + ") || "pipeline";
+    const type = r.kind == "single" ? `single: ${esc(r.model || "")}` : (r.classes || []).map(c => c == "c1" ? "CTL" : c == "c3" ? "B" : "HTL").join(" + ") || "pipeline";
     const res = r.kind == "single" ? (s.pairs != null ? `${f0(s.pairs)} rows` : "") : (s.regions != null ? `${s.regions} regions (${s.regions_dual ?? 0} CTL+HTL)` : s.peptides_passed != null ? `${f0(s.peptides)} peptides` : "");
     return `<tr data-id="${r.id}"><td><span class="star ${r.starred ? "on" : ""}" data-a="star">${r.starred ? "&#9733;" : "&#9734;"}</span></td>
       <td style="white-space:normal;min-width:180px"><b>${esc(r.name)}</b>${r.notes ? `<div class="muted sm">${esc(r.notes)}</div>` : ""}<div class="muted sm">${esc(r.id)}${r.engine_build ? " &middot; engine " + esc(r.engine_build) : r.engine_version ? " &middot; engine " + esc(r.engine_version) : ""}</div></td>
@@ -1805,7 +1882,7 @@ function rowsToBasket(rows, cls){
   })).filter(x => x.peptide);
 }
 function addShownToBasket(){
-  if (!DATA || !DATA.rows || !(MAIN == "1" || MAIN == "2")) { alert("Open a class I or class II table first."); return; }
+  if (!DATA || !DATA.rows || !(MAIN == "1" || MAIN == "2" || MAIN == "3")) { alert("Open a class I, class II or B-cell table first."); return; }
   let rows = DATA.rows.slice();
   if ($("onlyPass").checked && $("onlylab").style.display != "none") rows = rows.filter(passing);
   const q = $("tfilter").value.trim().toLowerCase();
@@ -1815,10 +1892,11 @@ function addShownToBasket(){
 }
 $("c_basketload") && ($("c_basketload").onclick = () => {
   const b = BASKET.get(), line = x => x.peptide + (x.alleles.length ? "  " + [...new Set(x.alleles)].join(", ") : "");
-  const c1 = b.filter(x => x.cls == 1).map(line), c2 = b.filter(x => x.cls == 2).map(line);
+  const c1 = b.filter(x => x.cls == 1).map(line), c2 = b.filter(x => x.cls == 2).map(line), c3 = b.filter(x => x.cls == 3).map(line);
   if (c1.length) $("c_ctl").value = ($("c_ctl").value.trim() ? $("c_ctl").value.trim() + "\n" : "") + c1.join("\n");
   if (c2.length) $("c_htl").value = ($("c_htl").value.trim() ? $("c_htl").value.trim() + "\n" : "") + c2.join("\n");
-  $("c_msg").textContent = `${c1.length} class I and ${c2.length} class II epitopes loaded.`;
+  if (c3.length) $("c_bcell").value = ($("c_bcell").value.trim() ? $("c_bcell").value.trim() + "\n" : "") + c3.join("\n");
+  $("c_msg").textContent = `${c1.length} class I, ${c2.length} class II and ${c3.length} B-cell epitopes loaded.`;
 });
 $("c_basketclear") && ($("c_basketclear").onclick = () => BASKET.clear());
 
