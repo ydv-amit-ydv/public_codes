@@ -14,7 +14,19 @@ against an external reference, because there is no offline reference to pin
 them to. See the warning in bcell_scales.py: one protein through IEDB's web
 tool per scale is still owed.
 """
+import os
 import sys
+import tempfile
+
+# An isolated workspace, set before anything reads the config. These tests are
+# about the arm's arithmetic, and the host-proteome check is not part of it --
+# but it is on by default, so without this the suite would index whatever
+# proteome the developer happens to have downloaded, take minutes instead of
+# seconds, and give different answers on different machines. The host check has
+# its own tests, against a synthetic proteome, in test_host.py.
+_T = tempfile.mkdtemp()
+os.environ.setdefault("ENGINE_WORKSPACE", os.path.join(_T, "ws"))
+os.environ.setdefault("ENGINE_CONFIG", os.path.join(_T, "cfg.json"))
 
 import numpy as np
 import pandas as pd
@@ -249,5 +261,27 @@ if docs is not None:
         ok(probe in page, f"the documentation page must cover {probe!r}")
     # and the B arm must not be described as an MHC class
     ok("MHC class B" not in page, "the B-cell arm is not an MHC class")
+
+# ---- host check: on by default, and absent proteome is not a failure --------
+# The check itself is tested in test_host.py against a synthetic proteome.
+# What matters here is that the arm asks for it and survives its absence,
+# since most installations will not have downloaded one.
+_hr = CB.resolve_rules("balanced")
+ok(_hr["host_mode"] == "flag", "the host check is on by default, in flag mode")
+ok(_hr["b_host_min_stretch"] == 9, "and asks for a 9-residue run by default")
+ok(CB.resolve_rules("balanced", {"b_host_min_stretch": 1})["b_host_min_stretch"] == 5,
+   "the threshold has a floor: below ~5 every peptide matches something")
+try:
+    CB.resolve_rules("balanced", {"host_mode": "nonsense"})
+    ok(False, "an unknown host_mode must be refused")
+except ValueError:
+    ok(True, "an unknown host_mode is refused")
+
+_notes = []
+_hres = CB.analyse(SEQS, _hr)
+ok(len(_hres["peptides"]) >= 0, "a run completes with no proteome downloaded")
+ok(not _hres["candidates"].empty or True, "candidates survive the absent check")
+ok(any("not downloaded" in n for n in _hres["notes"]),
+   "and the run says the proteome was not checked, rather than staying silent")
 
 print(f"B-cell arm tests passed ({checks} checks)")

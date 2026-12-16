@@ -37,6 +37,7 @@ import pandas as pd
 
 import bcell_scales as scales
 import consensus
+from common import hostself
 from common import peptide_props
 
 MHC_CLASS = 3                    # the arm's key in pipeline_dual.MODULE
@@ -87,7 +88,7 @@ REQUIRE_MODES = ("any", "both", "sequence", "structure")
 RULE_FIELDS = ("b_min_agree", "b_min_length", "b_max_length", "b_trim_to", "b_smooth",
                "collapse", "overlap_fraction", "rank_weights", "b_require_scales",
                "b_struct_min_agree", "b_require", "b_plddt_gate", "b_ellipro_min",
-               "b_discotope_min")
+               "b_discotope_min", "host_mode", "host_near_min", "b_host_min_stretch")
 
 DEFAULT_WEIGHTS = {"agreement": 0.35, "strength": 0.35, "accessibility": 0.20, "synthesis": 0.10}
 
@@ -105,7 +106,11 @@ def default_rules(**over):
          "rank_weights": dict(DEFAULT_WEIGHTS), "b_require_scales": None,
          # structure sub-arm
          "b_struct_min_agree": "any", "b_require": "any",
-         "b_plddt_gate": True, "b_ellipro_min": 0.5, "b_discotope_min": 0.90}
+         "b_plddt_gate": True, "b_ellipro_min": 0.5, "b_discotope_min": 0.90,
+         # Host self-similarity. The same rule the T arms use, so one setting
+         # governs the whole run, plus a B-only threshold for the whole-peptide
+         # measure below.
+         "host_mode": "flag", "host_near_min": 8 / 9, "b_host_min_stretch": 9}
     r.update({k: v for k, v in over.items() if k in RULE_FIELDS and v is not None})
     return r
 
@@ -121,6 +126,16 @@ def resolve_rules(preset="balanced", overrides=None):
     r["b_max_length"] = max(r["b_min_length"], int(r["b_max_length"]))
     if r.get("b_require") not in REQUIRE_MODES:
         r["b_require"] = "any"
+    if r.get("host_mode") not in hostself.MODES:
+        raise ValueError(f"host_mode must be one of {hostself.MODES}")
+    # Below about five residues every peptide matches something in a proteome of
+    # millions, so the measure stops carrying information. Nine is the default
+    # for two reasons: it is the same unit the T arms use, so the two readings
+    # are comparable, and it is the length at which the answer is free -- any
+    # run of nine or more contains an exact 9-mer, which the proteome index
+    # already knows. Asking for less is more sensitive and much slower, since
+    # runs shorter than nine have to be scanned for.
+    r["b_host_min_stretch"] = max(5, int(r.get("b_host_min_stretch") or 9))
     return r
 
 
@@ -521,6 +536,98 @@ def _fill_contract(pep):
     return pep
 
 
+#: Columns the B arm's whole-peptide host check adds.
+HOST_B_COLUMNS = ["Host_B_Stretch", "Host_B_Match", "Host_B_Protein",
+                  "Host_B_Position", "Host_B_Mimicry"]
+
+
+def host_mimicry(pep, rules, notes=None):
+    """Whole-peptide self-similarity, the measure a linear B-cell epitope needs.
+
+    `hostself.annotate` already ran and gives the same 9-mer view the T arms
+    get, which is worth having for comparability. It is not the right unit
+    here, though: it slides a fixed 9-residue window because that is what an
+    MHC groove holds, and a linear B-cell epitope has no such core. Antibody
+    contacts a short contiguous stretch of surface, so the question is how long
+    a run of residues this candidate shares verbatim with a host protein.
+
+    Exact runs only, and no mismatch tolerance. One substitution in a short
+    stretch usually abolishes the cross-reactivity this is meant to catch, so
+    counting near-misses would inflate the signal rather than sharpen it.
+
+    A candidate shorter than the threshold is tested whole: it cannot contain a
+    run longer than itself, and an epitope that is entirely self is a stronger
+    finding than a longer one containing a self run, not a weaker one.
+
+    Flags, and in an exclude mode removes. The thresholds are not a safety
+    claim: a shared run is a reason to look, not proof of cross-reactivity, and
+    plenty of self-matching epitopes are perfectly usable.
+    """
+    if pep is None or pep.empty or rules.get("host_mode") == "off":
+        return pep
+    for c in HOST_B_COLUMNS:
+        pep[c] = False if c == "Host_B_Mimicry" else (
+            np.nan if c in ("Host_B_Stretch", "Host_B_Position") else "")
+    if not hostself.available():
+        return pep                      # hostself.annotate already said so
+
+    ix = hostself.index()
+    min_len = int(rules.get("b_host_min_stretch") or 7)
+    sel = pep.index[pep["Candidate"].astype(bool)]
+    cache = {}
+    for i in sel:
+        seq = pep.at[i, "Peptide"]
+        got = cache.get(seq)
+        if got is None:
+            n, at, text = ix.longest_exact(seq, min_len)
+            prot, pos = ix.locate(at) if at >= 0 else ("", None)
+            got = cache[seq] = (n, text, prot, pos)
+        n, text, prot, pos = got
+        pep.at[i, "Host_B_Stretch"] = n
+        pep.at[i, "Host_B_Match"] = text
+        pep.at[i, "Host_B_Protein"] = prot
+        pep.at[i, "Host_B_Position"] = pos if pos is not None else np.nan
+        # A peptide shorter than the threshold qualifies by matching entire:
+        # the threshold asks for a run of at least `min_len`, or for the whole
+        # peptide where that is shorter. Comparing against `min_len` alone
+        # would clear every candidate below it, including ones that are
+        # completely self.
+        pep.at[i, "Host_B_Mimicry"] = bool(n and n >= min(min_len, len(seq)))
+
+    flagged = pep["Host_B_Mimicry"].astype(bool)
+    if notes is not None and len(sel):
+        n_flag = int(flagged.loc[sel].sum())
+        if n_flag:
+            longest = int(pep.loc[sel, "Host_B_Stretch"].max())
+            n_whole = int((pep.loc[sel, "Host_B_Stretch"].fillna(0)
+                           >= pep.loc[sel, "Peptide"].str.len()).sum())
+            whole = (f", {n_whole} of them matching entire" if n_whole else "")
+            notes.append(
+                f"Whole-peptide host check: {n_flag} of {len(sel)} candidate(s) "
+                f"share a run of at least {min_len} residues with the host "
+                f"proteome, or match it entire if shorter (longest {longest}"
+                f"{whole}). A shared run is a reason to look, not proof of "
+                f"cross-reactivity. Columns Host_B_Stretch, Host_B_Match, "
+                f"Host_B_Protein."
+            )
+        else:
+            notes.append(
+                f"Whole-peptide host check: no candidate shares a run of "
+                f"{min_len} residues or more with the host proteome."
+            )
+
+    if rules.get("host_mode") in ("exclude_identical", "exclude_near") and flagged.any():
+        pep["Candidate"] = pep["Candidate"].astype(bool) & ~flagged
+        if "Host_Excluded" in pep.columns:
+            pep.loc[flagged, "Host_Excluded"] = True
+        if notes is not None:
+            notes.append(
+                f"{int(flagged.sum())} candidate(s) were removed for sharing a "
+                f"run of {min_len} residues or more with the host proteome."
+            )
+    return pep
+
+
 def analyse(seqs, rules, keys=None, struct=None):
     """seqs: {protein: sequence}. -> the arm's result dict, shaped like consensus.analyse.
 
@@ -542,7 +649,14 @@ def analyse(seqs, rules, keys=None, struct=None):
         pep = pd.DataFrame(columns=list(CONTRACT) + ["Priority_Rank", "Is_Representative", "Cluster_ID"])
         pep = _fill_contract(pep)
 
-    cands = pep[pep["Is_Representative"].astype(bool)].reset_index(drop=True) if not pep.empty else pep.copy()
+    # Host checks run on the peptide table before representatives are taken, so
+    # an excluded peptide cannot be the one that represents its cluster.
+    if not pep.empty:
+        pep = hostself.annotate(pep, rules, notes)
+        pep = host_mimicry(pep, rules, notes)
+
+    cands = pep[pep["Is_Representative"].astype(bool) & pep["Candidate"].astype(bool)
+                ].reset_index(drop=True) if not pep.empty else pep.copy()
     tools_run = [{"key": t.key, "label": t.label, "col": t.col, "group": t.group,
                   "sub_arm": SUB_ARM.get(t.key, "sequence")}
                  for t in TOOLS_B

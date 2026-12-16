@@ -109,4 +109,100 @@ try:
 except ValueError:
     pass
 assert not os.path.exists(h.path()) and not os.path.exists(h.path() + ".part")
+# ---------------------------------------------------------------- B-cell whole-peptide check
+#
+# The T arms slide a fixed 9-residue window because that is what an MHC groove
+# holds. A linear B-cell epitope has no such core, so the B arm asks a different
+# question: how long a run of residues does this candidate share verbatim with a
+# host protein.
+
+_HOSTP = "MKTWWQQYYRNTDGSTDYGILQINSRWWCNDGRTPGSRNLCNIPCSALLSSDITASVNCAKK"
+_own2 = os.path.join(T, "bhost.fa")
+open(_own2, "w").write(">sp|P99999|BTEST_HUMAN b-cell test\n" + _HOSTP + "\n")
+json.dump({"host_proteome": {"organism": "human", "fasta": _own2}}, open(os.environ["ENGINE_CONFIG"], "w"))
+h.index.cache_clear() if hasattr(h.index, "cache_clear") else None
+_ix = h.Index(_own2)
+
+# Exact runs, measured from the floor upward.
+assert _ix.longest_exact("RNTDGSTDY", 5)[0] == 9, _ix.longest_exact("RNTDGSTDY", 5)
+assert _ix.longest_exact("ZZZRNTDGSTDYZZZ", 5)[0] == 9        # the run inside a longer peptide
+assert _ix.longest_exact("WWWWWWWWWWWW", 5)[0] == 0           # nothing of that length is shared
+# A peptide shorter than the threshold is tested whole: it cannot hold a run
+# longer than itself, and an epitope that is entirely self is the stronger
+# finding, not a weaker one. Answering 0 would clear every short candidate
+# however completely it matched -- and with the arm's default minimum epitope
+# length of 8 against a 9-residue threshold, that is most of them.
+assert _ix.longest_exact("RNTDG", 7)[0] == 5                  # matches entire
+assert _ix.longest_exact("RNTDG", 9)[0] == 5                  # ... whatever the threshold
+assert _ix.longest_exact("ZZZZZ", 7)[0] == 0                  # short and absent: still nothing
+assert _ix.longest_exact("RNTDGST", 7)[0] == 7                # exactly at the floor
+_n, _at, _txt = _ix.longest_exact("QQYYRNTDGS", 5)
+assert _txt == "QQYYRNTDGS" and _n == 10, (_n, _txt)
+assert _ix.locate(_at)[0] == "sp|P99999|BTEST_HUMAN", _ix.locate(_at)
+
+# A peptide spanning two proteins must not match across the separator.
+_two = os.path.join(T, "two.fa")
+open(_two, "w").write(">a\nMKTWWQQYY\n>b\nRNTDGSTDY\n")
+_ix2 = h.Index(_two)
+assert _ix2.longest_exact("WWQQYY", 5)[0] == 6                # inside one protein: found
+assert _ix2.longest_exact("QQYYRNTD", 8)[0] == 0              # across the join: not found
+assert _ix2.longest_exact("QQYYRNTD", 5)[0] == 0              # no run of 5 exists either side
+assert _ix2.longest_exact("QQYYRNTD", 4)[0] == 4              # longest real run is 4 ("QQYY")
+
+# ... and through consensus_b, where it flags and can exclude.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import consensus_b as _cb                                                  # noqa: E402
+
+_pep = pd.DataFrame({
+    "Peptide": ["RNTDGSTDYGILQ", "WWWWWWWWWWWWW"],
+    "Candidate": [True, True],
+    "Is_Representative": [True, True],
+})
+_notes = []
+_flagged = _cb.host_mimicry(_pep.copy(), _cb.resolve_rules("balanced"), _notes)
+assert list(_flagged["Host_B_Mimicry"]) == [True, False], _flagged["Host_B_Mimicry"].tolist()
+assert int(_flagged.at[0, "Host_B_Stretch"]) == 13, _flagged.at[0, "Host_B_Stretch"]
+assert _flagged.at[0, "Host_B_Protein"] == "sp|P99999|BTEST_HUMAN"
+assert list(_flagged["Candidate"]) == [True, True], "flag mode must not remove anything"
+assert any("share a run of at least" in n for n in _notes), _notes
+
+# The threshold moves -- but only for a peptide long enough for it to bite.
+# "RNTDGSTDYGILQ" is 13 residues and every one of them is host, so raising the
+# bar to 20 cannot clear it: the whole epitope is self. Give it a 10-residue
+# non-host tail and the shared run (still 13) is now a part, not the whole.
+_long = pd.DataFrame({
+    "Peptide": ["RNTDGSTDYGILQZZZZZZZZZZ", "WWWWWWWWWWWWW"],
+    "Candidate": [True, True],
+    "Is_Representative": [True, True],
+})
+_strict = _cb.host_mimicry(_long.copy(), _cb.resolve_rules("balanced", {"b_host_min_stretch": 20}), None)
+assert list(_strict["Host_B_Mimicry"]) == [False, False], "13 shared is under a bar of 20"
+assert int(_strict.at[0, "Host_B_Stretch"]) == 13, _strict.at[0, "Host_B_Stretch"]
+_loose = _cb.host_mimicry(_long.copy(), _cb.resolve_rules("balanced", {"b_host_min_stretch": 10}), None)
+assert list(_loose["Host_B_Mimicry"]) == [True, False], "13 shared clears a bar of 10"
+
+# A peptide shorter than the bar is judged whole, so the bar cannot clear it.
+_short = _cb.host_mimicry(_pep.copy(), _cb.resolve_rules("balanced", {"b_host_min_stretch": 20}), None)
+assert list(_short["Host_B_Mimicry"]) == [True, False], "wholly self at any threshold"
+
+# Exclude mode removes the self-matching candidate and says so.
+_notes2 = []
+_excl = _cb.host_mimicry(_pep.copy(), _cb.resolve_rules("balanced", {"host_mode": "exclude_identical"}), _notes2)
+assert list(_excl["Candidate"]) == [False, True], _excl["Candidate"].tolist()
+assert any("were removed" in n for n in _notes2), _notes2
+
+# host_mode off does nothing at all, not even add columns.
+_off = _cb.host_mimicry(_pep.copy(), _cb.resolve_rules("balanced", {"host_mode": "off"}), None)
+assert "Host_B_Stretch" not in _off.columns, _off.columns.tolist()
+
+# Whole-arm run: an excluded peptide must not survive as its cluster's representative.
+_SEQ = "MKT" + _HOSTP[9:40] + "WWQQQQYYYYMMMMKKKKDDDDGIVEQCCTSICSLYQLENYCN"
+_res = _cb.analyse({"p": _SEQ}, _cb.resolve_rules("lenient", {"host_mode": "exclude_identical"}))
+if len(_res["candidates"]):
+    assert not _res["candidates"]["Host_B_Mimicry"].astype(bool).any(), \
+        "an excluded peptide reached the candidate table"
+    assert _res["candidates"]["Candidate"].astype(bool).all()
+
+print("B-cell whole-peptide host check ok: runs, separators, thresholds, flag and exclude")
+
 print("host tests passed")

@@ -254,6 +254,114 @@ class Index:
     def has_full(self, pep):
         return pep in self.text
 
+    def longest_exact(self, pep, min_len):
+        """Longest run of residues shared verbatim with the proteome.
+
+        -> (length, start in `text`, the matching text) for the longest exact
+        contiguous match of at least `min_len`, else (0, -1, "").
+
+        A whole-peptide measure, which is what a linear B-cell epitope needs:
+        there is no MHC-bound core to slide a fixed window over, and antibody
+        contacts a short contiguous stretch of the surface rather than a 9-mer
+        groove. Mismatch-tolerant scoring is deliberately not offered here --
+        one substitution in a short stretch usually abolishes the cross-
+        reactivity this is meant to catch, so an exact run is the honest unit.
+
+        `min_len` is a floor rather than an optimisation: below about five
+        residues every peptide matches something in a proteome of millions, so
+        the answer stops carrying information.
+
+        It also decides the cost. At nine or more the answer comes from the
+        9-mer index and is both fast and complete, because every run that long
+        contains an exact 9-mer. Below nine, a run that the index cannot see
+        has to be scanned for, which means a pass over the whole proteome for
+        each window tried: on a 99-million-residue proteome that is tens of
+        milliseconds against about a second per peptide.
+        """
+        L = len(pep)
+        if min_len < 1 or L < 1:
+            return (0, -1, "")
+        if L < min_len:
+            # The peptide is shorter than the run we were asked to look for, so
+            # the only run it could share is the whole of itself. Answering 0
+            # here would be literally true and useless: with the arm's default
+            # minimum epitope length of 8 and a 9-residue threshold, no short
+            # candidate could ever be flagged, however completely it matches.
+            # An epitope that is entirely self is the stronger finding anyway.
+            at = self.text.find(pep)
+            return (L, at, pep) if at >= 0 else (0, -1, "")
+        # Does any window of exactly `m` residues occur? Monotonic in m: if
+        # none of length m occurs, none longer can either.
+        def find(m):
+            """First window of exactly `m` residues that occurs at all.
+
+            -> (position in the proteome, the window, its offset in the
+            peptide), or None. Monotonic in m: if no window of length m occurs,
+            none longer can either.
+            """
+            for i in range(L - m + 1):
+                w = pep[i:i + m]
+                at = self.text.find(w)
+                if at >= 0:
+                    return (at, w, i)
+            return None
+
+        def extend(at, i, m):
+            """Grow a match outward from where it was found.
+
+            `find` returns the first window of length m that occurs, but that
+            window is usually part of a longer shared run. Walking outward from
+            it reaches the full length in one step, where stepping m upward one
+            at a time would pay a whole proteome scan for each residue gained.
+            """
+            lo_p, lo_t = i, at
+            while lo_p > 0 and lo_t > 0 and pep[lo_p - 1] == self.text[lo_t - 1]:
+                lo_p -= 1
+                lo_t -= 1
+            hi_p, hi_t = i + m, at + m
+            while hi_p < L and hi_t < len(self.text) and pep[hi_p] == self.text[hi_t]:
+                hi_p += 1
+                hi_t += 1
+            return (hi_p - lo_p, lo_t, pep[lo_p:hi_p])
+
+        # Fast path: the 9-mer index already knows where exact 9-residue
+        # matches are, and any run of nine or more contains one. Asking it
+        # costs a lookup; scanning for the same answer costs a pass over the
+        # whole proteome for every window tried. When min_len is nine or more
+        # this is also complete -- no exact 9-mer means no qualifying run, so
+        # there is nothing left to scan for.
+        anchor = None
+        if L >= K:
+            for i in range(L - K + 1):
+                ident, at = self.best9(pep[i:i + K])
+                if ident == ident and ident >= 1.0 - 1e-9 and at >= 0:
+                    anchor = (at, i)
+                    break
+        if anchor is not None:
+            best_m, best_at, best_w = extend(anchor[0], anchor[1], K)
+            if best_m >= L:
+                return (best_m, best_at, best_w)
+        elif min_len >= K:
+            return (0, -1, "")
+        else:
+            hit = find(min_len)
+            if hit is None:
+                return (0, -1, "")
+            best_m, best_at, best_w = extend(hit[0], hit[2], min_len)
+        # A longer run may exist elsewhere in the peptide, so keep asking --
+        # but only for lengths beyond what is already in hand, and each answer
+        # extends again, so this converges in a couple of rounds rather than
+        # one per residue.
+        while best_m < L:
+            nxt = find(best_m + 1)
+            if nxt is None:
+                break
+            m2, at2, w2 = extend(nxt[0], nxt[2], best_m + 1)
+            if m2 <= best_m:
+                break
+            best_m, best_at, best_w = m2, at2, w2
+        return (best_m, best_at, best_w)
+
 
 def index(org=None):
     org = org or organism()
