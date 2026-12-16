@@ -37,6 +37,7 @@ import pandas as pd
 
 import bcell_scales as scales
 import consensus
+import comparative
 from common import hostself
 from common import peptide_props
 
@@ -88,7 +89,8 @@ REQUIRE_MODES = ("any", "both", "sequence", "structure")
 RULE_FIELDS = ("b_min_agree", "b_min_length", "b_max_length", "b_trim_to", "b_smooth",
                "collapse", "overlap_fraction", "rank_weights", "b_require_scales",
                "b_struct_min_agree", "b_require", "b_plddt_gate", "b_ellipro_min",
-               "b_discotope_min", "host_mode", "host_near_min", "b_host_min_stretch")
+               "b_discotope_min", "host_mode", "host_near_min", "b_host_min_stretch",
+               "validated_mode", "validated_negative", "validated_bonus")
 
 DEFAULT_WEIGHTS = {"agreement": 0.35, "strength": 0.35, "accessibility": 0.20, "synthesis": 0.10}
 
@@ -110,7 +112,10 @@ def default_rules(**over):
          # Host self-similarity. The same rule the T arms use, so one setting
          # governs the whole run, plus a B-only threshold for the whole-peptide
          # measure below.
-         "host_mode": "flag", "host_near_min": 8 / 9, "b_host_min_stretch": 9}
+         "host_mode": "flag", "host_near_min": 8 / 9, "b_host_min_stretch": 9,
+         # What a wet-lab panel does to the ranking. Same three rules, same meanings and
+         # same defaults as the T arms, so one setting governs all three.
+         "validated_mode": "flag", "validated_negative": "flag", "validated_bonus": 0.10}
     r.update({k: v for k, v in over.items() if k in RULE_FIELDS and v is not None})
     return r
 
@@ -136,6 +141,10 @@ def resolve_rules(preset="balanced", overrides=None):
     # already knows. Asking for less is more sensitive and much slower, since
     # runs shorter than nine have to be scanned for.
     r["b_host_min_stretch"] = max(5, int(r.get("b_host_min_stretch") or 9))
+    if r.get("validated_mode") not in comparative.VALIDATED_MODES:
+        raise ValueError(f"validated_mode must be one of {comparative.VALIDATED_MODES}")
+    if r.get("validated_negative") not in comparative.NEGATIVE_MODES:
+        raise ValueError(f"validated_negative must be one of {comparative.NEGATIVE_MODES}")
     return r
 
 
@@ -374,6 +383,78 @@ def _place_windows(lo, hi, width, n, score):
     return sorted(uniq, key=lambda ab: -float(np.nanmean(score[ab[0]:ab[1] + 1])))
 
 
+def _margin_profile(g, n):
+    """How far above its own threshold each residue sits, averaged over the tools.
+
+    Each tool is divided by its own largest deviation first, so a scale whose
+    numbers happen to be large does not drown one whose numbers are small.
+    """
+    margin = np.zeros(n)
+    used = 0
+    for t in TOOLS_B:
+        if t.col not in g:
+            continue
+        v, thr = g[t.col].to_numpy(float), g[f"Thr_{t.key}"].to_numpy(float)
+        scale = np.nanmax(np.abs(v - thr)) or 1.0
+        margin += np.nan_to_num((v - thr) / scale)
+        used += 1
+    return margin / max(1, used)
+
+
+def _span_row(prot, g, seq, margin, a, b, cols):
+    """One peptide row for residues a..b (0-based, inclusive) of one protein.
+
+    Shared by the two ways a peptide row is made -- a flagged run found by the
+    scan, and a whole peptide given to the arm -- so that every column means
+    exactly the same thing in both. That matters more than it looks: the
+    Comparison tab reads a wet-lab panel's scores against a scan's on these
+    very columns, and a column that meant two things would compare nothing.
+    """
+    sub = g.iloc[a:b + 1]
+    row = {"Protein": prot, "Start": a + 1, "End": b + 1, "Peptide": seq[a:b + 1],
+           "Length": b - a + 1,
+           "B_Scales_Run": int(sub["B_Scales_Run"].max()),
+           "B_Agree_Seq": int(sub["B_Scales_Above"].max()),
+           "B_Mean_Agree": round(float(sub["B_Scales_Above"].mean()), 3),
+           "B_Flag_Fraction": round(float(sub["B_Flagged"].astype(bool).mean()), 4),
+           "Partial_Window": bool(sub["Partial_Window"].any()),
+           "B_Peak_Position": int(sub["Position"].iloc[int(np.nanargmax(margin[a:b + 1]))]),
+           "B_Margin": round(float(np.nanmean(margin[a:b + 1])), 4)}
+    for c in cols:
+        row[f"Mean_{c}"] = round(float(np.nanmean(sub[c])), 4)
+    return row
+
+
+def whole_peptides(res, seqs, rules):
+    """Every input sequence scored as one peptide, end to end. -> DataFrame (not yet scored).
+
+    `candidate_peptides` asks "where in this protein is there an epitope?".
+    This asks a different question: "how epitope-like is *this* peptide?" --
+    the question a wet-lab panel answers, where the peptide is the thing that
+    was tested and cutting it would be testing something else. The length
+    rules do not apply: a peptide that was synthesised at 24 residues is 24
+    residues long whatever the arm would have trimmed it to.
+
+    `B_Flag_Fraction` is the column that carries most of the signal here: for
+    a region found by the scan it is 1.0 by construction, but for a peptide
+    handed in from outside it says how much of it the arm actually likes.
+    """
+    if res is None or res.empty:
+        return pd.DataFrame()
+    cols = [t.col for t in TOOLS_B if t.col in res.columns]
+    rows = []
+    for prot, g in res.groupby("Protein", sort=False):
+        g = g.sort_values("Position")
+        seq = (seqs or {}).get(prot, "") or "".join(g["Residue"])
+        n = len(seq)
+        if n == 0:
+            continue
+        rows.append({**_span_row(prot, g, seq, _margin_profile(g, n), 0, n - 1, cols),
+                     "B_Run_Start": 1, "B_Run_End": n, "B_Run_Length": n,
+                     "B_Extended": False, "B_Split_From_Run": False})
+    return pd.DataFrame(rows)
+
+
 def candidate_peptides(res, seqs, rules):
     """Flagged residue runs -> peptide rows. Returns a DataFrame (not yet scored)."""
     if res is None or res.empty:
@@ -389,16 +470,7 @@ def candidate_peptides(res, seqs, rules):
         seq = (seqs or {}).get(prot, "") or "".join(g["Residue"])
         n = len(seq)
         flag = g["B_Flagged"].to_numpy(bool)
-        # rank placements by how strongly the whole profile sits above threshold
-        margin = np.zeros(n)
-        for t in TOOLS_B:
-            if t.col not in g:
-                continue
-            k = t.key
-            v, thr = g[t.col].to_numpy(float), g[f"Thr_{k}"].to_numpy(float)
-            scale = np.nanmax(np.abs(v - thr)) or 1.0
-            margin += np.nan_to_num((v - thr) / scale)
-        margin /= max(1, len([t for t in TOOLS_B if t.col in g]))
+        margin = _margin_profile(g, n)
 
         for lo, hi in _runs(flag):
             length = hi - lo + 1
@@ -420,20 +492,9 @@ def candidate_peptides(res, seqs, rules):
                 extended = False
 
             for a, b in spans:
-                sub = g.iloc[a:b + 1]
-                row = {"Protein": prot, "Start": a + 1, "End": b + 1, "Peptide": seq[a:b + 1],
-                       "Length": b - a + 1,
-                       "B_Run_Start": lo + 1, "B_Run_End": hi + 1, "B_Run_Length": length,
-                       "B_Extended": extended, "B_Split_From_Run": length > hi_len,
-                       "B_Scales_Run": int(sub["B_Scales_Run"].max()),
-                       "B_Agree_Seq": int(sub["B_Scales_Above"].max()),
-                       "B_Mean_Agree": round(float(sub["B_Scales_Above"].mean()), 3),
-                       "Partial_Window": bool(sub["Partial_Window"].any()),
-                       "B_Peak_Position": int(sub["Position"].iloc[int(np.nanargmax(margin[a:b + 1]))]),
-                       "B_Margin": round(float(np.nanmean(margin[a:b + 1])), 4)}
-                for c in cols:
-                    row[f"Mean_{c}"] = round(float(np.nanmean(sub[c])), 4)
-                rows.append(row)
+                rows.append({**_span_row(prot, g, seq, margin, a, b, cols),
+                             "B_Run_Start": lo + 1, "B_Run_End": hi + 1, "B_Run_Length": length,
+                             "B_Extended": extended, "B_Split_From_Run": length > hi_len})
 
     out = pd.DataFrame(rows)
     if out.empty:
@@ -628,17 +689,26 @@ def host_mimicry(pep, rules, notes=None):
     return pep
 
 
-def analyse(seqs, rules, keys=None, struct=None):
+def analyse(seqs, rules, keys=None, struct=None, whole=False):
     """seqs: {protein: sequence}. -> the arm's result dict, shaped like consensus.analyse.
 
     ``struct`` is optional per-protein structure data; see `residue_table`.
+    ``whole`` scores each input sequence as one peptide instead of looking for
+    flagged runs inside it -- see `whole_peptides`. The Comparison tab uses it,
+    because a tested peptide must be scored as the thing that was tested.
     """
     res, notes = residue_table(seqs, rules, keys, struct=struct)
-    pep = candidate_peptides(res, seqs, rules)
+    pep = whole_peptides(res, seqs, rules) if whole else candidate_peptides(res, seqs, rules)
     if not pep.empty:
         pep = rank(pep, rules)
         pep = _cluster(pep, rules)
-        pep["Candidate"] = True               # reaching here already means it passed agreement and length
+        if whole:
+            # In whole mode a row exists because the user handed the peptide in,
+            # not because it passed anything, so "Candidate" has to be earned.
+            lo, hi = int(rules["b_min_length"]), int(rules["b_max_length"])
+            pep["Candidate"] = (pep["B_Flag_Fraction"] > 0) & pep["Length"].between(lo, hi)
+        else:
+            pep["Candidate"] = True           # reaching here already means it passed agreement and length
         pep = _fill_contract(pep)
         d = peptide_props.describe(pep["Peptide"].tolist())
         if "Synthesis_Notes" in d:
@@ -663,11 +733,11 @@ def analyse(seqs, rules, keys=None, struct=None):
                  if t.col in res.columns and res[t.col].notna().any()]
     sub_arms = sorted({t["sub_arm"] for t in tools_run})
     return {"residues": res, "peptides": pep, "candidates": cands, "tools": tools_run,
-            "notes": notes, "funnel": funnel(res, pep, rules), "sub_arms": sub_arms,
+            "notes": notes, "funnel": funnel(res, pep, rules, whole), "sub_arms": sub_arms,
             "coverage_metric": "none: a B-cell epitope is not allele-restricted"}
 
 
-def funnel(res, pep, rules):
+def funnel(res, pep, rules, whole=False):
     """The arm's own narrowing, in the same shape report.py renders for the T arms."""
     n_res = int(len(res))
     steps = [("Residues scored", n_res)]
@@ -690,7 +760,13 @@ def funnel(res, pep, rules):
                       int(res["B_Flagged"].sum())))
         steps.append(("... where sequence and structure concur",
                       int(res["B_Concordant"].sum())))
-    steps.append((f"... in runs of {rules['b_min_length']}-{rules['b_max_length']} aa", int(len(pep))))
-    if not pep.empty:
-        steps.append(("Candidates after clustering", int(pep["Is_Representative"].sum())))
+    if whole:
+        steps.append(("Peptides given, each scored end to end", int(len(pep))))
+        if not pep.empty:
+            steps.append(("... with at least one flagged residue",
+                          int(pep["Candidate"].astype(bool).sum())))
+    else:
+        steps.append((f"... in runs of {rules['b_min_length']}-{rules['b_max_length']} aa", int(len(pep))))
+        if not pep.empty:
+            steps.append(("Candidates after clustering", int(pep["Is_Representative"].sum())))
     return [{"label": k, "n": v} for k, v in steps]

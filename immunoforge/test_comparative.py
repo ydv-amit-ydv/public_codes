@@ -337,4 +337,91 @@ eq(len(cp.panel_rows(panel4, 1, (8, 14))), 3, "panel rows for class I")
 eq(cp.panel_rows(panel4, 2, (9, 30)), [], "none for class II")
 eq(cp.panel_rows(panel4, 1, (8, 14))[0][0], cp.PANEL_PROTEIN, "marked with the reserved protein name")
 
+# ---------------------------------------------------------------- the B-cell arm
+
+# "B" in the class cell, in the spellings a person actually types
+bdf, bw = cp.parse_panel("B, KLVALGINAVAYYRG,, positive, ELISA\n"
+                         "b-cell, DKNQRSTGEHPKDRS,, negative\n"
+                         "antibody, GSDKNQEDRTKGHPE,, positive\n"
+                         "3, RKEDNQGSTDKHPEA,, positive")
+eq(list(bdf["Class"]), [3, 3, 3, 3], "every B spelling reads as the third arm")
+eq(list(bdf["Outcome"]), ["positive", "negative", "positive", "positive"], "B outcomes")
+eq(bdf.iloc[0]["Alleles"], [], "a B row has no allele")
+eq(bdf.iloc[0]["Assay"], "ELISA", "assay kept")
+eq(bw, [], "a clean B panel warns about nothing")
+
+# a B row left blank cannot be recognised -- it is the same length as a class II one --
+# so the guess is reported, and it says what to write instead
+gdf, gw = cp.parse_panel(", KLVALGINAVAYYRG,, positive")
+eq(list(gdf["Class"]), [2], "a blank class is still guessed from length")
+assert any("Write 'B'" in x for x in gw), gw
+ok += 1
+
+# ... and the whole panel can be declared B from outside, which is what a B-arm run does
+ddf, _ = cp.parse_panel("KLVALGINAVAYYRG, , positive", default_class=3)
+eq(list(ddf["Class"]), [3], "default_class=3 makes a bare list a B panel")
+
+eq(cp.panel_class(bdf), 3, "a single-class panel reports its class")
+eq(cp.panel_class(pd.concat([bdf, df])), None, "a mixed panel reports none")
+eq(cp.panel_class(bdf.iloc[0:0]), None, "an empty panel reports none")
+
+# the shared stretch that counts as "the same epitope": six for B, not the MHC core
+eq(cp.CORE[3], 6, "B core length")
+bpan, _ = cp.parse_panel("B, KLVALGINAVAYYRG,, positive\nB, WWWWWWWWWWWW,, negative")
+scan = pd.DataFrame({"Peptide": ["KLVALGINAVAYYRG",      # the same peptide
+                                 "GINAVAYYRGKKKK",       # shares GINAVAYYRG: the same epitope, other offset
+                                 "WWWWWWWWWWWW",         # tested and failed
+                                 "QQQQQQQQQQQQ"]})       # unrelated
+a = cp.annotate(scan, bpan, 3)
+eq(list(a["Epitope_Status"]),
+   ["validated", "overlaps validated", "tested negative", "novel"], "B panel marks all four cases")
+eq(a.iloc[1]["Validated_Match"], "KLVALGINAVAYYRG", "the overlap names the peptide it matched")
+
+# five shared residues is under the core and must NOT count as the same epitope
+eq(cp.annotate(pd.DataFrame({"Peptide": ["AYYRGQQQQQQQ"]}), bpan, 3).iloc[0]["Epitope_Status"],
+   "novel", "five shared residues is below the B core")
+
+# a panel peptide SHORTER than the core has no core-length window of its own. Indexing it
+# would store a key nothing can match, so it would silently never overlap anything; it is
+# contained whole instead. B panels hold short peptides routinely, so this one bites.
+span, _ = cp.parse_panel("B, AYYRG,, positive")
+eq(cp.annotate(pd.DataFrame({"Peptide": ["QQQAYYRGQQQ"]}), span, 3).iloc[0]["Epitope_Status"],
+   "overlaps validated", "a panel peptide shorter than the core is contained, not indexed")
+eq(cp.annotate(pd.DataFrame({"Peptide": ["QQQAYYQGQQQ"]}), span, 3).iloc[0]["Epitope_Status"],
+   "novel", "... and still does not match something it is not in")
+
+# length matching: the B arm gets a middle tier, because a panel almost never holds eight
+# positives and eight negatives at one exact length
+_pan3, _ = cp.parse_panel("\n".join([f"B, {'K' * (10 + i % 5)}{'D' * i},, positive" for i in range(9)]
+                                     + [f"B, {'W' * (10 + i % 5)}{'L' * i},, negative" for i in range(9)]))
+_sc = pd.DataFrame({"Peptide": list(_pan3["Peptide"]),
+                    "B_Margin": [0.8] * 9 + [0.1] * 9})
+_, _, m_exact = cp._groups(_sc, _pan3, 3, 10, "B_Margin")
+eq(m_exact, "pooled", "one peptide at that exact length is not a baseline")
+_A = "ACDEFGHIK"                       # a distinct first residue, so no two rows are the same peptide
+_wide, _ = cp.parse_panel("\n".join([f"B, {_A[i]}{'K' * (11 + i % 3)},, positive" for i in range(9)]
+                                     + [f"B, {_A[i]}{'W' * (11 + i % 3)},, negative" for i in range(9)]))
+_scw = pd.DataFrame({"Peptide": list(_wide["Peptide"]), "B_Margin": [0.8] * 9 + [0.1] * 9})
+_, _, m_band = cp._groups(_scw, _wide, 3, 13, "B_Margin")
+eq(m_band, "similar", "lengths within 3 aa are a band, and are reported as a band")
+_, _, m_t = cp._groups(_scw, _wide, 2, 13, "B_Margin")
+eq(m_t, "pooled", "the band is the B arm's alone: a T arm matches exactly or pools")
+
+# the caveats say what is different about this arm, and drop the one about alleles
+bc = cp.caveats(bdf, 9, 9, False, True, 3)
+assert any("no allele and no binding prediction" in c for c in bc), bc
+assert any("conformational" in c for c in bc), bc
+assert not any("best score over the alleles" in c for c in bc), "no allele caveat on the B arm"
+ok += 3
+assert any("best score over the alleles" in c for c in cp.caveats(df, 9, 9, False, True, 1)), \
+    "the allele caveat is still given to the T arms"
+ok += 1
+
+# the B arm's score columns are known to the statistics, and all read "higher is better"
+for col in ("B_Margin", "B_Flag_Fraction", "B_Mean_Agree", "Mean_B_Parker",
+            "Mean_ElliPro_Residue_Score", "Mean_DiscoTope_Score"):
+    eq(cp.LOWER_IS_BETTER[col], False, f"{col} is higher-is-better")
+assert "B_Margin" in cp.PRIMARY, "the B arm needs a primary axis of its own"
+ok += 1
+
 print(f"comparative tests passed ({ok} checks)")

@@ -1021,7 +1021,17 @@ assert one["caveats"] and any("predictor flagged them" in x for x in one["caveat
 # SAY the baseline shrank rather than quietly reporting a confidence built on what survived
 assert any("NOT in the baseline" in w for w in res["warnings"]), res["warnings"]
 assert c.get(f"/api/jobs/{d['id']}/csv?table=comparison").data.startswith(b"Class,Peptide"), "comparison csv"
-# the analysis is read back from what the run saved, so it survives a restart like any other run
+# the analysis is read back from what the run saved, so it survives a restart like any other run.
+# A job reaches state "done" BEFORE its record is written to disk (jobs.py sets the state, then
+# calls on_finish), so wait for the record to carry a result before dropping the in-memory copy
+# -- otherwise this reads a run that is finished but not yet saved, and fails about one time in
+# five.
+from common import runs as _runs                                                  # noqa: E402
+for _ in range(100):
+    if (_runs.read(d["id"]) or {}).get("result"):
+        break
+    time.sleep(0.1)
+assert (_runs.read(d["id"]) or {}).get("result"), "the finished run was never written to disk"
 _MGR._jobs.pop(d["id"], None)
 assert c.get(f"/api/jobs/{d['id']}/comparative").get_json()["classes"]["1"]["primary"] == one["primary"]
 # a run that is not a comparison says so instead of returning something meaningless
@@ -1531,5 +1541,89 @@ for _t in ("master", "peptides", "candidates", "summary", "pairs"):
     assert c.get(f"/api/jobs/{_rid}/result?table={_t}").status_code == 200, _t
 
 print("B-cell structure uploads ok: upload, refusals, traversal guard, single-arm routing, run")
+
+# ---------------------------------------------------------------- B-cell in the Comparison tab
+
+# A wet-lab panel can hold B-cell rows, and the likelihood-ratio machinery judges a B query
+# against them. The panel is a caricature on purpose -- charged and exposed-looking against
+# buried-looking -- because the point here is the plumbing, not the biology: the arms, the
+# stages, the baseline and the verdict all have to arrive.
+_bpos = ["KDRNTDGSTDYGKE", "QNTRDGKSEDHKRN", "GSDKNQEDRTKGHP", "RKEDNQGSTDKHPE",
+         "DKNRTGQSEHKPDR", "NQKSDRTGEHPKDN", "SDKQNRTEGHPKDR", "TDKNQRSGEHPKDE",
+         "KNDQRSTGEHPKDR"]
+_bneg = ["LLFVWAIVLGAFVW", "AVILMFWLVAGIVL", "WFLVIAGVLMAAVF", "VLAIFWGVLMAAVI",
+         "IVLWAFGVLMAAVV", "LWVIAFGVLMAAVL", "FVLIAWGVLMAAVF", "VWLIAFGVLMAAVI",
+         "LVWIAFGVLMAAVL"]
+_bpanel = "\n".join([f"B, {x},, positive, ELISA" for x in _bpos]
+                     + [f"B, {x},, negative, ELISA" for x in _bneg])
+_cmp = {"panel": _bpanel, "queries": "KDQNRSTGEHPKDR LLFVWAIVLGAFVL", "classes": [3],
+        "c3": {"models": {"parker": True, "emini": True, "ks": True, "kt": True}}}
+
+_pv = c.post("/api/comparative/preview", json=_cmp).get_json()
+assert "c3" in _pv["classes"], _pv
+assert _pv["classes"]["c3"] == {"n_panel": 18, "n_queries": 2, "n_peptides": 20,
+                                "n_positive": 9, "n_negative": 9, "n_alleles": 0,
+                                "n_predictions": 280}, _pv["classes"]["c3"]
+
+_cid = c.post("/api/comparative/run", json=_cmp).get_json()["id"]
+for _ in range(240):
+    _cs = c.get(f"/api/jobs/{_cid}").get_json()
+    if _cs["state"] in ("done", "failed"):
+        break
+    time.sleep(0.5)
+assert _cs["state"] == "done", _cs.get("error")
+_res = c.get(f"/api/jobs/{_cid}/comparative").get_json()
+_b = _res["classes"]["3"]
+assert _b["panel"] == {**_b["panel"], "n_positive": 9, "n_negative": 9}, _b["panel"]
+assert _b["primary"] == "Priority_Score", _b["primary"]
+assert _b["alleles"] == [], "the B arm has no alleles"
+_q = {x["peptide"]: x for x in _b["queries"]}
+assert set(_q) == {"KDQNRSTGEHPKDR", "LLFVWAIVLGAFVL"}, list(_q)
+assert not any("error" in x for x in _b["queries"]), _b["queries"]
+# the charged query must land on the positives' side of the baseline and the greasy one
+# on the negatives' -- if these ever swap, the panel is being read backwards
+assert _q["KDQNRSTGEHPKDR"]["likelihood_ratio"] > 1, _q["KDQNRSTGEHPKDR"]
+assert _q["LLFVWAIVLGAFVL"]["likelihood_ratio"] < 1, _q["LLFVWAIVLGAFVL"]
+assert _q["KDQNRSTGEHPKDR"]["evidence"]["B_Flag_Fraction"]["n_pos"] == 9, "baseline reached the columns"
+assert any("no allele and no binding prediction" in x for x in _b["caveats"]), _b["caveats"]
+assert any("conformational" in x for x in _b["caveats"]), _b["caveats"]
+
+# the whole peptide was scored, not a region cut out of it
+import pandas as _pd                                                              # noqa: E402
+_scored = _pd.read_csv(_b["peptides_csv"])
+assert set(_scored["Peptide"]) >= set(_bpos) | set(_bneg), "every panel peptide got a row"
+assert (_scored["Length"] == _scored["Peptide"].str.len()).all(), "each row is the peptide, uncut"
+
+# ... and a B scan run can carry the same panel, which flags its candidates without
+# pretending the panel was scored alongside
+_sp = {"mhc_class": 3, "mode": "scan", "preset": "balanced",
+       "text": ">ins\nMALWMRLLPLLALLALWGPDPAAAFVNQHLCGSHLVEALYLVCGERGFFYTPKTRREAEDLQVGQVELGGG",
+       "models": {"parker": True, "emini": True, "ks": True, "kt": True},
+       "panel": "B, KTRREAED,, positive, ELISA\n1, GILGFVFTL, HLA-A*02:01, positive"}
+_sid = c.post("/api/pipeline/run", json=_sp).get_json()["id"]
+for _ in range(180):
+    _ss = c.get(f"/api/jobs/{_sid}").get_json()
+    if _ss["state"] in ("done", "failed"):
+        break
+    time.sleep(0.5)
+assert _ss["state"] == "done", _ss.get("error")
+_sw = " ".join(_ss["summary"]["warnings"])
+assert "1 are a validated epitope" in _sw, _sw
+assert "NOT scored alongside" in _sw, _sw
+assert "1 row(s) in the panel are class I or II" in _sw, _sw
+assert c.get(f"/api/jobs/{_sid}/result?table=peptides").status_code == 200
+
+# a panel with no B row says so rather than silently doing nothing
+_sp2 = {**_sp, "panel": "1, GILGFVFTL, HLA-A*02:01, positive"}
+_sid2 = c.post("/api/pipeline/run", json=_sp2).get_json()["id"]
+for _ in range(180):
+    _ss2 = c.get(f"/api/jobs/{_sid2}").get_json()
+    if _ss2["state"] in ("done", "failed"):
+        break
+    time.sleep(0.5)
+assert _ss2["state"] == "done", _ss2.get("error")
+assert "no row is a B-cell entry" in " ".join(_ss2["summary"]["warnings"]), _ss2["summary"]["warnings"]
+
+print("B-cell comparison ok: panel rows, whole-peptide scoring, verdicts, scan ride-along")
 
 print("all tests passed")

@@ -343,12 +343,16 @@ KLGGALQAK  HLA-A*03:01, HLA-A*11:01"></textarea>
 <div class="pane" id="comparison">
  <div id="kform" class="fcol">
   <h3>1 &middot; Panel of tested peptides <span class="q" data-h="k_panel">?</span></h3>
-  <div class="muted sm">One per line: <b>MHC class, epitope, alleles</b> (alleles optional), then optionally
-   <b>outcome</b> (<i>positive</i> / <i>negative</i>), assay, name. An IEDB export header is understood too.</div>
+  <div class="muted sm">One per line: <b>class, epitope, alleles</b> (alleles optional), then optionally
+   <b>outcome</b> (<i>positive</i> / <i>negative</i>), assay, name. An IEDB export header is understood too.
+   The first cell is <b>1</b>, <b>2</b> or <b>B</b> &mdash; B for an antibody epitope, which has no allele.
+   Say <b>B</b> explicitly: a B-cell epitope and a class II one are the same length, so a row left blank
+   is guessed as class I or II.</div>
   <textarea id="k_panel" rows="9" spellcheck="false" placeholder="1, GILGFVFTL, HLA-A*02:01, positive
 1, NLVPMVATV, HLA-A*02:01, positive
 1, AAAAAAAAA, HLA-A*02:01, negative
-2, PKYVKQNTLKLATGM, HLA-DRB1*01:01, positive"></textarea>
+2, PKYVKQNTLKLATGM, HLA-DRB1*01:01, positive
+B, KLVALGINAVAYYRG,, positive, ELISA"></textarea>
   <div id="k_panelinfo" class="muted sm"></div>
 
   <h3>2 &middot; Query peptides <span class="q" data-h="k_queries">?</span></h3>
@@ -838,7 +842,7 @@ const HELP = {
  imm_top_q: "An immunogenicity tool votes yes when the pair ranks in this top share of the binders in this run (it needs at least 8 binder pairs).",
  min_alleles: "A peptide is a candidate only if it passes for at least this many alleles.",
  min_coverage: "A peptide is a candidate only if the share of the population presenting it is at least this (needs the population file).",
- wetpanel: "Optional. Peptides whose wet-lab outcome you already know, in the same format as the Comparison tab: <b>MHC class, epitope, alleles</b> (optional), then optionally <b>outcome</b> (positive / negative), assay, name. They are predicted in this same run, by the same models and alleles, which is what makes them comparable with the scan. They are kept out of this run's own ranking (several tools vote \'top q % of this run\', so a panel would otherwise shift the scan's results) and they are not candidates themselves. Every scan candidate is then marked validated / overlaps validated / tested negative / novel, so the final list is your new peptides and the known ones together, clustered as usual.",
+ wetpanel: "Optional. Peptides whose wet-lab outcome you already know, in the same format as the Comparison tab: <b>class, epitope, alleles</b> (optional; the class is 1, 2 or <b>B</b>), then optionally <b>outcome</b> (positive / negative), assay, name. They are predicted in this same run, by the same models and alleles, which is what makes them comparable with the scan. They are kept out of this run's own ranking (several tools vote \'top q % of this run\', so a panel would otherwise shift the scan's results) and they are not candidates themselves. Every scan candidate is then marked validated / overlaps validated / tested negative / novel, so the final list is your new peptides and the known ones together, clustered as usual.<br><br>The <b>B-cell arm</b> takes the panel's <b>B</b> rows, but only to flag its candidates: it does not score them alongside, because a scale reads a residue through a window of its neighbours and a free peptide has no flanks. For numbers out of a B panel, use the Comparison tab.",
  validated_mode: "What a wet-lab <i>positive</i> does to the final list. <b>Flag only</b>: columns, no change to the ranking. <b>Prefer</b> (default): a validated epitope wins ties and peptides that failed sink to the bottom. <b>Bonus</b>: its priority score gains the amount below (the untouched score is kept as Priority_Score_Raw). <b>On top</b>: every validated epitope comes first, whatever it scored. The likelihood ratio against the panel is never folded into the score, because it is computed from the same predictors that made the score and would count the same evidence twice; whether a peptide worked in a wet lab is independent evidence, which is what these options act on.",
  validated_negative: "What a peptide that was tested and did <b>not</b> elicit a response does. <b>Flag only</b>, <b>lower its priority</b> by the amount below, or <b>drop it</b> from the candidates. Dropping is the honest default for vaccine design once a peptide has actually failed, but it is off by default because one negative assay is not always the last word.",
  validated_bonus: "How much the bonus or penalty moves a priority score (0-1, default 0.10). Priority scores are on a 0-1 scale, so 0.10 is a nudge and 0.50 is decisive.",
@@ -848,7 +852,7 @@ const HELP = {
  c_ends: "An N-terminal adjuvant raises innate activation; a C-terminal tag makes the protein purifiable. Pick a common one or paste your own. The linkers between everything are chosen by type: EAAAK after the adjuvant, AAY between CTL epitopes, GPGPG between HTL, KK between B-cell, GGGS between blocks and before the tag.",
  c_optimise: "Puts CTL epitopes whose last residue is L, V, I, F, M or A first. Those are favoured at P1 by the proteasome's chymotryptic-like site, so the epitope in front of the cut is liberated more cleanly. Turn it off to keep your own order.",
  c_junction: "Joining epitopes creates peptides that are in none of them: every window crossing a seam is new sequence the assembly invented. These sizes are the windows checked \u2014 9 for class I, 15 for class II is the usual pair. They are listed so you can screen them, because an unintended immunogenic, allergenic or toxic junction is the thing nobody looks for.",
- k_panel: "Peptides whose wet-lab outcome you already know. One per line: <b>MHC class</b> (1/2 or I/II), the <b>epitope</b>, and its <b>alleles</b> comma separated (may be left empty, and a class II pair such as HLA-DQA1*05:01/DQB1*02:01 counts as one allele). Then optionally the <b>outcome</b> (positive / negative), the assay and a name. A bare list of peptides works too (every row counts as positive, and the class is taken from the length). A pasted IEDB export is understood by its header (Description, MHC - Allele Names, Qualitative Measure, Assay - Method) &mdash; keep its <i>Negative</i> rows: those are the comparison group.",
+ k_panel: "Peptides whose wet-lab outcome you already know. One per line: the <b>class</b> (1/2 or I/II, or <b>B</b> for an antibody epitope), the <b>epitope</b>, and its <b>alleles</b> comma separated (may be left empty, and a class II pair such as HLA-DQA1*05:01/DQB1*02:01 counts as one allele). Then optionally the <b>outcome</b> (positive / negative), the assay and a name. A bare list of peptides works too (every row counts as positive, and the class is taken from the length). A pasted IEDB export is understood by its header (Description, MHC - Allele Names, Qualitative Measure, Assay - Method) &mdash; keep its <i>Negative</i> rows: those are the comparison group.<br><br><b>B-cell rows.</b> Write <b>B</b> in the first cell and leave the allele cell empty. Say it explicitly: a B-cell epitope and a class II one are the same length, so a blank class is guessed as I or II. Each B peptide is scored end to end exactly as given &mdash; a tested peptide is the thing that was tested, and finding a shorter region inside it would score something else. Expect smaller likelihood ratios than the T arms give on a panel of the same size: propensity and surface exposure are weaker signals than MHC binding.",
  k_queries: "The peptides you want judged, one per line or comma separated. They are scored in the same run as the panel, with the same alleles and models, so nothing differs between them except the peptide itself.",
  k_run: "Each class present in the panel runs its own comparison, so a peptide that could belong to either is never judged against a mixed baseline. Nothing is filtered and every model scores every peptide, otherwise the baseline would have holes. Peptides are used exactly as given and never cut: a validated epitope is a specific peptide.",
  update: "The engine checks the public repository it was cloned from for a newer version. <b>Update now</b> fast-forwards the code folder and lists what changed; the server then has to be restarted to load it. Your runs, settings and caches are in the workspace, outside the code folder, so an update never changes a finished run, and every stored run keeps the version and commit it was produced with. An update is refused while a run is going, and if you have edited tracked files yourself. A copy that was installed by copying files rather than cloning cannot update itself, and the card gives the command instead.",
@@ -1262,7 +1266,7 @@ function params(){
   const panel = $("wetpanel").value.trim();
   const base = {reuse: $("reuse").checked, profile: $("profile").value || undefined, text: $("text").value, mode: mode(), preset: $("strat").value || "balanced", rules: advRules(), title: $("title").value,
           c1: armParams(1), c2: armParams(2), c3: armParams(3)};
-  if (panel) { base.panel = panel; base.c1.panel = panel; base.c2.panel = panel; }
+  if (panel) { base.panel = panel; base.c1.panel = panel; base.c2.panel = panel; base.c3.panel = panel; }
   return base;
 }
 function applyParams(p){
@@ -2151,11 +2155,13 @@ function wetPanelChanged(){
     /* the comparison preview parses the same format, so reuse it just to count the rows */
     try {
       const d = await (await fetch("api/comparative/preview", {method: "POST", headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({panel: txt, queries: "AAAAAAAAA", classes: [1, 2],
+          body: JSON.stringify({panel: txt, queries: "AAAAAAAAA", classes: [1, 2, 3],
                                 c1: {alleles: ["HLA-A*02:01"], models: {iedb_imm: true}},
-                                c2: {alleles: ["HLA-DRB1*01:01"], models: {mixmhc2pred: true}}})})).json();
+                                c2: {alleles: ["HLA-DRB1*01:01"], models: {mixmhc2pred: true}},
+                                c3: {models: {parker: true}}})})).json();
+      const WPNAME = {c1: "class I", c2: "class II", c3: "B cell"};
       const per = Object.entries(d.classes || {}).map(([k, v]) =>
-        `${k == "c1" ? "class I" : "class II"}: ${v.n_positive} positive, ${v.n_negative} negative`);
+        `${WPNAME[k] || k}: ${v.n_positive} positive, ${v.n_negative} negative`);
       $("wetpanelinfo").textContent = per.length ? "Panel read \u2014 " + per.join("; ") : (d.hint || "");
     } catch(e) { $("wetpanelinfo").textContent = ""; }
     queuePreview();
@@ -2169,15 +2175,21 @@ wetPanelChanged();
 SELS.k1 = SELS.k1 || ["HLA-A*02:01"]; SELS.k2 = SELS.k2 || ["HLA-DRB1*01:01"];
 let KJOB = null, kpoll = null, kprev = null;
 const KMODELS = {1: ["netmhcpan", "mixmhcpred", "mhcflurry", "prime", "iedb_imm", "bigmhc_el", "bigmhc_im"],
-                 2: ["netmhciipan_el", "netmhciipan_ba", "mixmhc2pred", "cd4episcore", "tlimmuno2", "immuscope"]};
+                 2: ["netmhciipan_el", "netmhciipan_ba", "mixmhc2pred", "cd4episcore", "tlimmuno2", "immuscope"],
+                 3: ["parker", "emini", "ks", "kt"]};
 /* NetCTLpan and NetChop are left out on purpose: they need the protein around a peptide,
-   and a panel is a list of peptides with no protein to sit in. */
+   and a panel is a list of peptides with no protein to sit in. ElliPro and DiscoTope are
+   left out for the same reason, one step further: they need a folded protein, and a free
+   peptide from a panel has no structure to look up. */
+const KARMS = [1, 2, 3];
 function buildComparison(){
-  $("k_arms").innerHTML = [1, 2].map(c => `
+  $("k_arms").innerHTML = KARMS.map(c => `
     <div class="card" style="margin:8px 0;padding:8px">
      <label class="i"><input type="checkbox" id="k_en${c}" ${c == 1 ? "checked" : ""}> <b>${ARMS[c].title}</b> (${ARMS[c].tag})</label>
      <div id="k_wrap${c}">
-      <div class="sub">Alleles</div>${alleleBlock("k" + c)}
+      ${c == 3 ? `<div class="muted sm">No alleles: an antibody epitope is not presented by an HLA, so there is
+        nothing to match. Each peptide is scored end to end, exactly as you gave it.</div>`
+        : `<div class="sub">Alleles</div>${alleleBlock("k" + c)}`}
       <div class="sub">Models</div>
       ${KMODELS[c].map(k => {
         const m = ARMS[c].models.find(x => x[0] == k) || [k, k, ""];
@@ -2192,21 +2204,22 @@ function buildComparison(){
     drawChips(c);
     if ($("presets" + c)) renderPresets(c);
   }
-  [1, 2].forEach(c => {
+  KARMS.forEach(c => {
     $("k_en" + c).onchange = () => { $("k_wrap" + c).style.opacity = $("k_en" + c).checked ? 1 : .45; queueComparePreview(); };
     $("k_wrap" + c).style.opacity = $("k_en" + c).checked ? 1 : .45;
   });
   $("k_panel").oninput = $("k_queries").oninput = queueComparePreview;
-  document.querySelectorAll(".km1, .km2").forEach(b => b.onchange = queueComparePreview);
+  document.querySelectorAll(".km1, .km2, .km3").forEach(b => b.onchange = queueComparePreview);
   queueComparePreview();
 }
 function compareParams(){
-  const classes = [1, 2].filter(c => $("k_en" + c).checked);
+  const classes = KARMS.filter(c => $("k_en" + c).checked);
   const out = {panel: $("k_panel").value, queries: $("k_queries").value, classes,
                preset: ($("strat") || {}).value || "balanced", profile: ($("profile") || {}).value || undefined};
   for (const c of classes) {
     const models = {};
     document.querySelectorAll(".km" + c).forEach(b => models[b.value] = b.checked);
+    if (c == 3) { out.c3 = {models}; continue; }           /* no alleles, no lengths */
     out["c" + c] = {alleles: SELS["k" + c].slice(), models,
                     lengths: c == 1 ? [9] : [15]};        /* unused: peptides are taken as given */
     if (c == 2) out["c" + c].nii = {version: ($("nii_version") || {value: "4.3"}).value};
@@ -2218,8 +2231,9 @@ async function comparePreview(){
   const d = await (await fetch("api/comparative/preview", {method: "POST", headers: {"Content-Type": "application/json"},
                                                            body: JSON.stringify(compareParams())})).json();
   if (d.hint) { $("k_preview").textContent = d.hint; $("k_warn").innerHTML = ""; $("k_panelinfo").textContent = ""; return; }
+  const KNAME = {c1: "class I", c2: "class II", c3: "B cell"};
   const parts = Object.entries(d.classes || {}).map(([k, v]) =>
-    `${k == "c1" ? "class I" : "class II"}: ${v.n_positive} positive + ${v.n_negative} negative, ${v.n_queries} quer${v.n_queries == 1 ? "y" : "ies"}, ${f0(v.n_predictions)} predictions`);
+    `${KNAME[k] || k}: ${v.n_positive} positive + ${v.n_negative} negative, ${v.n_queries} quer${v.n_queries == 1 ? "y" : "ies"}, ${f0(v.n_predictions)} ${k == "c3" ? "residue scores" : "predictions"}`);
   $("k_preview").textContent = parts.join("  |  ");
   $("k_panelinfo").textContent = "";
   $("k_warn").innerHTML = (d.warnings || []).map(esc).join("<br>");
@@ -2256,11 +2270,12 @@ async function loadComparison(d){
   $("k_rwarn").innerHTML = (res.warnings || []).map(esc).join("<br>");
   let h = "";
   for (const [cls, r] of Object.entries(res.classes || {})) {
-    const tag = cls == "1" ? "MHC class I (CTL)" : "MHC class II (HTL)";
+    const tag = cls == "1" ? "MHC class I (CTL)" : cls == "3" ? "B cell (antibody epitopes)" : "MHC class II (HTL)";
     h += `<div class="sub" style="margin-top:12px">${tag}</div>`;
     h += `<div class="muted sm">Baseline: <b>${r.panel.n_positive}</b> peptide(s) that worked, <b>${r.panel.n_negative}</b> that did not`
        + `${r.panel.decoys ? " (decoys, not tested peptides)" : ""} &middot; judged on <b>${esc(r.primary || "-")}</b>`
-       + ` &middot; alleles: ${esc((r.alleles || []).join(", ") || "none")}</div>`;
+       + (cls == "3" ? ` &middot; no allele: each peptide scored end to end as given`
+                     : ` &middot; alleles: ${esc((r.alleles || []).join(", ") || "none")}`) + `</div>`;
     h += `<table style="margin-top:6px"><tr><th>Query</th><th>Verdict</th><th>Likelihood ratio</th><th>Score</th>
           <th title="Share of peptides that WORKED scoring at or below this">vs. worked</th>
           <th title="Share of peptides that did NOT work scoring at or below this">vs. did not</th><th>Baseline</th></tr>`;
@@ -2273,7 +2288,7 @@ async function loadComparison(d){
         <td>${ev.score == null ? "-" : (+ev.score).toPrecision(3)}</td>
         <td>${ev.pct_of_positives == null ? "-" : ev.pct_of_positives + "%"}</td>
         <td>${ev.pct_of_negatives == null ? "-" : ev.pct_of_negatives + "%"}</td>
-        <td class="muted sm">${ev.n_pos || 0} / ${ev.n_neg || 0}${ev.length_matched ? "" : ", pooled over lengths"}</td></tr>`;
+        <td class="muted sm">${ev.n_pos || 0} / ${ev.n_neg || 0}${ev.length_match === "similar" ? ", lengths within 3 aa" : ev.length_matched ? "" : ", pooled over lengths"}</td></tr>`;
     }
     h += "</table>";
     /* per-tool evidence for each query, so a verdict can be taken apart */

@@ -22,6 +22,7 @@ import pandas as pd
 import bcell_scales as scales
 import bcell_struct_predictors as bstruct_pred
 import bcell_structure as bstruct
+import comparative
 import consensus_b
 import netmhcpan_app as nm
 from common import config, runs, timing
@@ -50,9 +51,14 @@ def normalise(params):
         # 9/10/11-mers for an allele to present. A linear B-cell epitope is not cut to a
         # fixed length, so the arm reads such an input as a list of short proteins instead.
         mode = "peptides"
-    return {"text": p.get("text", ""), "mode": mode, "models": models,
+    whole = bool(p.get("whole"))
+    if whole and mode != "peptides":
+        raise ValueError("Scoring peptides whole needs the peptide input mode: there is nothing "
+                         "to score end to end when the input is a protein to scan.")
+    return {"text": p.get("text", ""), "mode": mode, "models": models, "whole": whole,
+            "panel": str(p.get("panel") or ""),
             "preset": p.get("preset") or "balanced", "rules": p.get("rules") or {},
-            "structure": _normalise_structure(p.get("structure")),
+            "structure": None if whole else _normalise_structure(p.get("structure")),
             "scales": [s.key for s in scales.SCALES if models[s.key.lower()]]}
 
 
@@ -308,6 +314,46 @@ def _structure_stage(p, seqs, job=None):
     return frames, info, warns
 
 
+def _apply_panel(p, pep, rules):
+    """Mark this arm's candidates against a wet-lab panel, and let the flags move the ranking.
+
+    The T arms do more than this: they score the panel's peptides in the same run, so the
+    Comparison tab can read a query against them. This arm does not, deliberately. A scale
+    reads a residue through a window of its neighbours, so a free 15-mer and the same 15
+    residues sitting inside a 300-residue protein are not scored alike -- the free peptide
+    has two partial windows at its ends and no flanks at all. Scoring the panel here would
+    put two different measurements in one column and call them comparable.
+
+    So the panel does the one thing it can do honestly in a scan: say which candidates are
+    already known. To get numbers out of a panel, use the Comparison tab, which scores the
+    panel and the queries together as free peptides -- the same context for both.
+    """
+    panel, pwarns = comparative.parse_panel(p["panel"], default_class=MHC_CLASS)
+    warns = [f"wet-lab panel: {w}" for w in pwarns]
+    pan = panel[panel["Class"] == MHC_CLASS] if len(panel) else panel
+    other = len(panel) - len(pan)
+    if not len(pan):
+        warns.append(f"wet-lab panel: no row is a B-cell entry, so nothing was matched against this "
+                     f"arm. Write 'B' in the first cell of the rows that are antibody epitopes"
+                     + (f" ({other} row(s) here are class I or II)." if other else "."))
+        return pep, pep[pep["Is_Representative"].astype(bool) & pep["Candidate"].astype(bool)
+                        ].reset_index(drop=True), warns, 0, 0
+    pep = comparative.annotate(pep, pan, MHC_CLASS)
+    pep, note = comparative.score_flags(pep, rules)
+    if note:
+        warns.append("wet-lab panel: " + note)
+    n_val, n_ov = int(pep["Validated"].sum()), int(pep["Overlaps_Validated"].sum())
+    warns.append(
+        f"wet-lab panel: {len(pan)} tested B-cell peptide(s) read against this arm's candidates; "
+        f"{n_val} are a validated epitope and {n_ov} share a {comparative.CORE[MHC_CLASS]}-residue "
+        f"stretch with one. The panel was NOT scored alongside and took no part in the ranking: a "
+        f"free peptide and the same residues inside a folded protein are not scored alike. Use the "
+        f"Comparison tab for numbers from a panel."
+        + (f" {other} row(s) in the panel are class I or II and were left to the T arms." if other else ""))
+    cands = pep[pep["Is_Representative"].astype(bool) & pep["Candidate"].astype(bool)].reset_index(drop=True)
+    return pep, cands, warns, n_val, n_ov
+
+
 def run(params, job):
     t0 = time.time()
     p = normalise(params)
@@ -321,6 +367,9 @@ def run(params, job):
     for st in stage_plan(p, n_res):
         job.stage(st["name"], st["label"], st["weight"], work=st["work"])
 
+    if p["whole"]:
+        job.log(f"scoring {len(seqs)} peptide(s) end to end: each is used exactly as given, "
+                f"never cut to a region")
     job.update("bcell_scales", msg=f"{len(p['scales'])} scales over {n_res:,} residues", state="running")
     job.log(f"{len(seqs)} protein(s), {n_res:,} residues, scales: {', '.join(p['scales'])}")
     job.finish_stage("bcell_scales", f"{n_res:,} residues scored")
@@ -337,11 +386,18 @@ def run(params, job):
             f"{len(struct_frames)} of {len(seqs)} protein(s) scored from structure"
             if struct_frames else "no structure scored; sequence sub-arm only")
 
-    res = consensus_b.analyse(seqs, rules, p["scales"], struct=struct_frames or None)
+    res = consensus_b.analyse(seqs, rules, p["scales"], struct=struct_frames or None,
+                              whole=p["whole"])
 
     job.update("bcell_merge", msg="agreement, candidates, clustering", state="running")
     pep, cands, residues = res["peptides"], res["candidates"], res["residues"]
     warns += res["notes"]
+
+    n_val = n_ov = 0
+    if p["panel"].strip() and not pep.empty:
+        pep, cands, pw, n_val, n_ov = _apply_panel(p, pep, rules)
+        warns += pw
+        res["peptides"], res["candidates"] = pep, cands
 
     jobdir = config.run_dir(job.id)
     os.makedirs(jobdir, exist_ok=True)
@@ -366,7 +422,7 @@ def run(params, job):
     out["pairs_csv"] = out["master_csv"]
     out["summary_csv"] = out["peptides_csv"]
 
-    info = {"mode": p["mode"], "lengths": None, "alleles": [], "models": p["scales"],
+    info = {"mode": p["mode"], "whole": p["whole"], "lengths": None, "alleles": [], "models": p["scales"],
             "proteins": list(seqs), "residues": n_res, "input_chars": len(p["text"]),
             "structure": struct_info, "sub_arms": res.get("sub_arms", ["sequence"])}
     details = {"job": job.id, "mhc_class": MHC_CLASS, "arm": consensus_b.ARM,
@@ -384,7 +440,8 @@ def run(params, job):
                         "suggestions": _suggestions(res, rules), "tools": res["tools"],
                         "coverage_metric": res["coverage_metric"], "population": None,
                         "headline": {"candidates": int(len(cands)), "regions": int(len(cands)),
-                                     "panel": 0, "panel_coverage": 0.0}}
+                                     "panel": 0, "panel_coverage": 0.0},
+                        "validated": {"n": n_val, "overlaps": n_ov}}
     job.finish_stage("bcell_merge", f"{len(pep)} peptide(s), {len(cands)} candidate(s)")
 
     job.result = {**out, "summary": {

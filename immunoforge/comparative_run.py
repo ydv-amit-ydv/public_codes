@@ -21,14 +21,22 @@ import pandas as pd
 
 import comparative as cp
 import pipeline
+import pipeline_b
 import pipeline_ii
 from common import config
 from common.jobview import JobView
 
-MODULE = {1: pipeline, 2: pipeline_ii}
-BOUNDS = {1: (8, 14), 2: (9, 30)}                  # loose-peptide lengths each class accepts
-LABEL = {1: "MHC I (CTL)", 2: "MHC II (HTL)"}
+MODULE = {1: pipeline, 2: pipeline_ii, 3: pipeline_b}
+BOUNDS = {1: (8, 14), 2: (9, 30), 3: (6, 40)}      # loose-peptide lengths each arm accepts
+LABEL = {1: "MHC I (CTL)", 2: "MHC II (HTL)", 3: "B cell (antibody)"}
+TAG = {1: "I", 2: "II", 3: "B"}
+ARMS = (1, 2, 3)
 MAX_PEPTIDES = 4000
+
+
+def _tag(c):
+    """How a class is named in a message: 'class I', 'class II', or just 'B cell'."""
+    return "B cell" if c == 3 else f"class {TAG[c]}"
 
 
 def _queries(text):
@@ -55,9 +63,9 @@ def normalise(params):
         raise ValueError(f"Query peptides with non-standard residues: {', '.join(bad[:4])}.")
 
     want = params.get("classes") or sorted({int(c) for c in panel["Class"]})
-    want = [c for c in (1, 2) if c in {int(x) for x in want}]
+    want = [c for c in ARMS if c in {int(x) for x in want}]
     if not want:
-        raise ValueError("No MHC class to run: the panel has none and none was chosen.")
+        raise ValueError("No arm to run: the panel names none and none was chosen.")
 
     out = {}
     for c in want:
@@ -65,16 +73,16 @@ def normalise(params):
                if BOUNDS[c][0] <= len(p) <= BOUNDS[c][1]]
         qs = [q for q in queries if BOUNDS[c][0] <= len(q) <= BOUNDS[c][1]]
         if not pan:
-            warns.append(f"class {'I' if c == 1 else 'II'}: no panel peptide of an accepted length "
+            warns.append(f"{_tag(c)}: no panel peptide of an accepted length "
                          f"({BOUNDS[c][0]}-{BOUNDS[c][1]} aa); skipped")
             continue
         if not qs:
-            warns.append(f"class {'I' if c == 1 else 'II'}: no query peptide of an accepted length "
+            warns.append(f"{_tag(c)}: no query peptide of an accepted length "
                          f"({BOUNDS[c][0]}-{BOUNDS[c][1]} aa); skipped")
             continue
         peps = sorted(set(pan) | set(qs))
         if len(peps) > MAX_PEPTIDES:
-            raise ValueError(f"{len(peps):,} peptides for class {'I' if c == 1 else 'II'}: "
+            raise ValueError(f"{len(peps):,} peptides for {_tag(c)}: "
                              f"at most {MAX_PEPTIDES:,} (panel plus queries).")
         src = {k: v for k, v in (params.get(f"c{c}") or {}).items()}
         p = {**src, "text": "\n".join(peps), "mode": "peptides",
@@ -83,12 +91,22 @@ def normalise(params):
              "filters": {},                                  # nothing is filtered out: every panel peptide must keep a score
              "funnel": {"mode": "all"},                      # and every model must score every peptide, or the baseline has holes
              "chain": False}
+        if c == 3:
+            # Two things the B arm must be told, and both are about not changing the peptide.
+            # whole: score each peptide end to end instead of hunting for a flagged run inside
+            # it -- a tested peptide is the thing that was tested, and a run found inside it is
+            # a different peptide. And no structure: the sub-arm looks a *protein* up in
+            # AlphaFold, and a free 15-mer from a panel is not a protein. Asking would fetch
+            # nonsense or nothing, slowly, for every row.
+            p["whole"] = True
+            p["structure"] = None
         try:
             norm_p = MODULE[c].normalise(p)
-        except ValueError as e:                          # name the class: the message alone ("Select at
-            tag = "I" if c == 1 else "II"                # least one model") does not say which arm failed
-            raise ValueError(f"MHC class {tag}: {e} (models that are not installed are switched off "
-                             f"automatically, so check Settings, or untick this class)") from e
+        except ValueError as e:
+            # Name the arm: the message on its own ("Select at least one model") does not
+            # say which of the three failed.
+            raise ValueError(f"{_tag(c)}: {e} (models that are not installed are switched off "
+                             f"automatically, so check Settings, or untick this arm)") from e
         out[c] = {"p": norm_p, "queries": qs, "n_panel": len(pan), "n_peptides": len(peps)}
     if not out:
         raise ValueError("Nothing to run: " + " ".join(warns))
@@ -103,8 +121,11 @@ def preview(params):
         per[f"c{c}"] = {"n_panel": d["n_panel"], "n_queries": len(d["queries"]), "n_peptides": d["n_peptides"],
                         "n_positive": int((pan["Outcome"] == "positive").sum()),
                         "n_negative": int((pan["Outcome"] == "negative").sum()),
-                        "n_alleles": len(d["p"]["alleles"]),
-                        "n_predictions": d["n_peptides"] * len(d["p"]["alleles"])}
+                        "n_alleles": len(d["p"].get("alleles") or []),
+                        # The B arm has no alleles, so its unit of work is the residue, not
+                        # the peptide x allele pair. Counting pairs would report zero work.
+                        "n_predictions": (sum(len(x) for x in d["p"]["text"].split()) if c == 3
+                                          else d["n_peptides"] * len(d["p"].get("alleles") or []))}
     no_neg = [k for k, v in per.items() if v["n_negative"] == 0]
     warns = list(norm["warnings"])
     if no_neg:
@@ -128,7 +149,7 @@ def run(params, job):
     job.stage("compare", "Comparison with the panel", weight=1.0)
 
     for c in classes:
-        job.log(f"--- MHC class {'I' if c == 1 else 'II'}: {norm['classes'][c]['n_peptides']} peptides "
+        job.log(f"--- {_tag(c)}: {norm['classes'][c]['n_peptides']} peptides "
                 f"({norm['classes'][c]['n_panel']} panel + {len(norm['classes'][c]['queries'])} query) ---")
         MODULE[c].run(norm["classes"][c]["p"], views[c])
 
@@ -144,15 +165,15 @@ def run(params, job):
         scored_set = set(pep["Peptide"].astype(str).str.upper())
         missing = [p for p in pan_c["Peptide"] if p not in scored_set]
         if missing:
-            tag = "I" if c == 1 else "II"
-            job.log(f"class {tag}: {len(missing)} panel peptide(s) got no score")
+            tag = _tag(c)
+            job.log(f"{tag}: {len(missing)} panel peptide(s) got no score")
             out["warnings"].append(
-                f"class {tag}: {len(missing)} of {len(pan_c)} panel peptide(s) got no score and are NOT in the "
+                f"{tag}: {len(missing)} of {len(pan_c)} panel peptide(s) got no score and are NOT in the "
                 f"baseline ({', '.join(missing[:5])}{'...' if len(missing) > 5 else ''}). The baseline is smaller "
                 f"than the panel you gave, so read the verdicts with that in mind.")
         res = cp.analyse(pep, pan_c, norm["classes"][c]["queries"])
         res["n_panel_scored"] = int(pep["Peptide"].isin(set(norm["panel"]["Peptide"])).sum())
-        res["alleles"] = norm["classes"][c]["p"]["alleles"]
+        res["alleles"] = norm["classes"][c]["p"].get("alleles") or []
         res["peptides_csv"] = views[c].result["peptides_csv"]
         res["master_csv"] = views[c].result.get("master_csv")
         out["classes"][str(c)] = res

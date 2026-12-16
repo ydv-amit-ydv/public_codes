@@ -284,4 +284,48 @@ ok(not _hres["candidates"].empty or True, "candidates survive the absent check")
 ok(any("not downloaded" in n for n in _hres["notes"]),
    "and the run says the proteome was not checked, rather than staying silent")
 
+# ---------------------------------------------------------------- scoring a peptide whole
+
+# A tested peptide is the thing that was tested: the arm must be able to score it end to
+# end, not hunt for a shorter flagged run inside it and score that instead.
+_given = {"p1": "KDRNTDGSTDYGKE", "p2": "LLFVWAIVLGAFVW", "p3": "QNTRDGKSEDHKRN"}
+_rules = CB.resolve_rules("balanced")
+_w = CB.analyse(_given, _rules, whole=True)
+_wp = _w["peptides"]
+ok(len(_wp) == 3, "whole mode gives exactly one row per peptide given")
+ok(sorted(_wp["Peptide"]) == sorted(_given.values()), "and each row IS the peptide, uncut")
+ok(list(_wp["Start"]) == [1, 1, 1], "each starts at 1")
+ok(list(_wp["Length"]) == [len(_wp.iloc[i]["Peptide"]) for i in range(3)], "and runs to the end")
+ok("B_Flag_Fraction" in _wp.columns, "whole mode reports how much of the peptide was flagged")
+ok(_wp["B_Flag_Fraction"].between(0, 1).all(), "a fraction is a fraction")
+
+# the hydrophilic pair should be liked more than the hydrophobic one
+_by = dict(zip(_wp["Peptide"], _wp["B_Flag_Fraction"]))
+ok(_by["KDRNTDGSTDYGKE"] > _by["LLFVWAIVLGAFVW"],
+   "a charged, exposed-looking peptide beats a buried-looking one")
+
+# Candidate has to be earned in whole mode: a row exists because the user handed the
+# peptide in, not because it passed anything.
+ok(not bool(_wp.loc[_wp["Peptide"] == "LLFVWAIVLGAFVW", "Candidate"].iloc[0]),
+   "a peptide with nothing flagged in it is not a candidate")
+_short = CB.analyse({"x": "KDRNTD"}, _rules, whole=True)["peptides"]
+ok(len(_short) == 1, "a peptide under the arm's minimum length is still scored")
+ok(not bool(_short.iloc[0]["Candidate"]), "... but is not a candidate: it is too short")
+
+# scan mode is unchanged by any of this
+_scan = CB.analyse({"q": "MKTWWQQYYRNTDGSTDYGILQINSRWWCNDGRTPGSRNLCNIPCSALLSSDITASVNC"},
+                            _rules)["peptides"]
+ok(not _scan.empty, "scan mode still finds regions")
+ok((_scan["Length"] >= _rules["b_min_length"]).all(), "and still obeys the length rules")
+ok(bool(_scan["Candidate"].all()), "a region that was found is a candidate by construction")
+
+# the two paths build their columns from the same place, so a column means one thing
+ok(set(_wp.columns) >= {c for c in _scan.columns if c.startswith("Mean_") or c == "B_Margin"},
+   "whole rows carry the same score columns as scan rows")
+
+# the funnel describes what was actually done
+_lab = [st["label"] for st in _w["funnel"]]
+ok(any("end to end" in x for x in _lab), "the whole-mode funnel says peptides were given, not found")
+ok(not any("in runs of" in x for x in _lab), "and does not claim runs it never looked for")
+
 print(f"B-cell arm tests passed ({checks} checks)")

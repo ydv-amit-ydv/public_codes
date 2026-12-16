@@ -300,13 +300,39 @@ borrows epicmp's *predictor adapters* and nothing else.
    check self-similarity on the MHC-bound 9-mer core (`README.md:146`). A
    linear B-cell epitope has no core, so the unit would have to be the whole
    peptide. Worth having, but it is a separate decision.
-4. **Does the wet-lab panel extend to B-cell?** The Comparison tab's panel
-   format is `MHC class, epitope, alleles, outcome` — class is `1` or `2`.
-   Allowing `B` would let the likelihood-ratio machinery judge B-cell queries
-   too, which is arguably the most valuable single thing in this document.
-   It is also the largest piece of work, because `comparative.py` assumes
-   allele-matched scoring throughout. Proposed: **out of scope for this pass,
-   designed for next.**
+4. ~~**Does the wet-lab panel extend to B-cell?**~~ **Done.** The class cell
+   now takes `B` (also `b-cell`, `antibody`, `3`), and the Comparison tab has a
+   third arm card. Four things had to change, and the first is the one that
+   mattered:
+
+   - **A tested peptide must be scored as the thing that was tested.** The arm's
+     normal job is to find a flagged *run* inside a protein, which for a 15-mer
+     panel entry would score a shorter peptide and call it the same one.
+     `consensus_b.whole_peptides` scores each input end to end instead, and
+     builds its rows through the same `_span_row` the scan uses, so a column
+     means one thing in both. `B_Flag_Fraction` carries the signal: 1.0 by
+     construction for a region the scan found, and genuinely informative for a
+     peptide handed in from outside.
+   - **No alleles.** The statistics barely used them; `caveats` now takes the
+     class and says what is actually different here — weaker signals than MHC
+     binding, so smaller ratios; and a linear peptide that tested negative does
+     not rule out a conformational epitope.
+   - **Length.** B peptides run 8–25 aa, so exact-length baselines would always
+     collapse to the whole class. The B arm gets a middle tier of ±3 aa,
+     reported as `length_match: "similar"` rather than passed off as exact.
+   - **The core.** `CORE[3] = 6`: not an MHC core but the contact determinant an
+     antibody reads. A panel peptide shorter than the core used to be indexed
+     under a key nothing could match — it would silently never overlap anything.
+     That was a real bug for the T arms too; it is fixed for all three.
+
+   The structure sub-arm is forced off for a comparison run: it looks a
+   *protein* up in AlphaFold, and a free peptide from a panel is not a protein.
+
+   A B **scan** also carries a panel now, but only to flag its candidates. It
+   does not score the panel alongside, and says so: a scale reads a residue
+   through a window of its neighbours, so a free 15-mer and the same residues
+   inside a 300-residue protein are not scored alike. Putting both in one column
+   would compare two different measurements.
 5. ~~**Publishing epicmp**~~ **Decided:** called as an installed external tool,
    not vendored. `epitope-compare` stays private and unchanged.
 6. **New: which chain?** A structure is usually a multimer. ElliPro takes

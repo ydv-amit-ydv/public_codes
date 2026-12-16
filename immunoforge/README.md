@@ -18,6 +18,7 @@ environment variables are all still found and used if that is what is on disk.
 | **Pipeline** tab: one form, nine models, chained, filters, per-peptide summary | working |
 | **B-cell arm**, sequence sub-arm: linear epitopes, four propensity scales (`bcell_scales.py`) | working (values not yet checked against IEDB) |
 | **B-cell arm**, structure sub-arm: ElliPro and DiscoTope-3.0 over an uploaded or fetched structure (`bcell_structure.py`, `bcell_struct_predictors.py`) | working (both tools optional; absent means sequence-only, not a failed run) |
+| **B-cell arm** in the Comparison tab and the wet-lab panel (`B` rows, whole-peptide scoring) | working |
 | **Simulation** tab: epitopes → T/B/antibody response over months (`immune_sim/`) | working, validated out-of-sample |
 | NetMHCpan 4.2: binding affinity + eluted ligand (`MHC1/BA_EL_scripts/`) | working, runs in parallel |
 | MixMHCpred 3.0: presentation (`MHC1/BA_EL_scripts/`) | working (reproduces the authors' test output) |
@@ -304,7 +305,7 @@ candidate is marked
 | `Epitope_Status` | meaning |
 |---|---|
 | `validated` | this exact peptide was tested and worked |
-| `overlaps validated` | shares the MHC-bound core (8-mer class I, 9-mer class II) with one that worked, so it is the same epitope at another offset or length |
+| `overlaps validated` | shares the core stretch (8-mer class I, 9-mer class II, 6-mer B cell) with one that worked, so it is the same epitope at another offset or length |
 | `tested negative` | this exact peptide was tested and did **not** work |
 | `novel` | nothing in the panel says anything about it |
 
@@ -319,6 +320,16 @@ panel peptides are therefore scored by the same models in the same run, but the 
 baseline is taken from the scan alone and the panel is then placed on that same scale. A run
 with a panel ranks the scan identically to a run without one, and the tests assert it. Panel
 peptides are not candidates from your protein and never appear in the candidate list.
+
+**The B arm carries a panel too, but only to flag.** Its `B` rows mark its candidates
+`validated`, `overlaps validated` (a shared 6-mer: the contact determinant an antibody reads,
+not an MHC core) or `tested negative`, and the three rules below move its ranking the same way.
+What it does **not** do is score the panel alongside, and it says so in the run's warnings. A
+propensity scale reads a residue through a window of its neighbours, so a free 15-mer and the
+same fifteen residues sitting inside a 300-residue protein are not scored alike — the free
+peptide has two partial windows at its ends and no flanks at all. Putting both in one column
+would be two different measurements pretending to be one. For numbers out of a B-cell panel,
+use the Comparison tab, which scores the panel and the queries together as free peptides.
 
 **You decide what the flags do** (Pipeline form, or `validated_mode` / `validated_negative` /
 `validated_bonus` in the rules):
@@ -363,11 +374,35 @@ in the same assays that gave no response are the ideal comparison group.
 Panel format, one peptide per line, header optional:
 
 ```
-MHC class, epitope, alleles (comma separated, optional) [, outcome] [, assay] [, name]
+class, epitope, alleles (comma separated, optional) [, outcome] [, assay] [, name]
 1, GILGFVFTL, HLA-A*02:01, positive
 1, AAAAAAAAA, HLA-A*02:01, negative
 2, PKYVKQNTLKLATGM, HLA-DQA1*05:01/DQB1*02:01, positive
+B, KLVALGINAVAYYRG,, positive, ELISA
 ```
+
+### B-cell rows
+
+The first cell takes **`B`** (also `b-cell`, `antibody`) for an antibody epitope, and the
+Comparison tab has a third arm card for it. There is no allele, so leave that cell empty.
+**Say `B` explicitly**: a B-cell epitope and a class II epitope are the same length, so nothing
+in the peptide reveals which it is, and a blank class is guessed as class I or II from length.
+
+Two things work differently on this arm, and both follow from the same principle — a tested
+peptide is the thing that was tested:
+
+- **Each peptide is scored end to end, exactly as given.** The B arm's normal job is to find a
+  flagged *region* inside a protein; doing that to a panel entry would score a shorter peptide
+  and call it the same one. `B_Flag_Fraction` then says how much of the peptide the arm
+  actually likes, and is usually the most informative column here.
+- **The structure sub-arm is off.** ElliPro and DiscoTope need a folded protein, and a free
+  peptide from a panel has no structure to look up.
+
+Expect **smaller likelihood ratios than the T arms give on a panel of the same size**.
+Propensity and surface exposure are weaker signals than MHC binding, so a ratio near 1 means
+the arm could not separate your two groups — not that the peptide is uninteresting. And read
+`negative` here as *not an epitope as a free peptide*: most antibodies bind conformational
+epitopes, which a linear peptide that failed does not rule out.
 
 A bare list of peptides also works (every row counts as positive and the class is taken from the
 length), and a pasted IEDB export is recognised by its header. A class II pair such as

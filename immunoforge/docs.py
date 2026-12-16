@@ -503,6 +503,11 @@ COLUMNS = [
     ("Host_B_Mimicry", "The shared run reaches the threshold (b_host_min_stretch, 9 by default), or the candidate matches a host protein entire. A reason to look, not proof of cross-reactivity: plenty of self-matching epitopes are usable, and an exact run is weaker evidence than it looks in a proteome of millions. In an exclude mode these candidates are removed."),
     ("B_Agree_Seq", "The highest number of sequence-route scales agreeing at any residue of this peptide."),
     ("B_Mean_Agree", "Mean number of agreeing scales across the peptide, not just its best residue."),
+    ("B_Flag_Fraction", "Fraction of the peptide's residues the arm flagged. For a region the scan "
+                        "found this is 1.0 by construction; for a peptide handed in from outside -- a "
+                        "wet-lab panel entry, or a peptide you pasted to be scored whole -- it says how "
+                        "much of it the arm actually likes, and is the column that carries most of the "
+                        "signal there."),
     ("B_Margin", "Mean distance of the profiles above their thresholds across the peptide, scaled per tool; the strength term of the priority score."),
     ("B_Peak_Position", "Position in the protein where the combined profile is highest inside this peptide."),
     ("B_Run_Start", "First residue of the flagged run this candidate came from."),

@@ -50,15 +50,30 @@ LOWER_IS_BETTER = {
     "BigMHC_EL": False, "BigMHC_IM": False, "IEDB_Immunogenicity": False,
     "NII_%Rank_EL": True, "NII_%Rank_BA": True, "MIX2_%Rank": True,
     "CD4_Episcore": True, "ImmuScope_IM": False, "TLimmuno2": False,
+    # The B arm. No allele, so no %Rank: every one of these is "higher is more
+    # epitope-like". Priority_Score is shared with the T arms (0-100 here, which
+    # does not matter: every comparison below is within one class).
+    "B_Flag_Fraction": False, "B_Margin": False, "B_Mean_Agree": False, "B_Agree_Seq": False,
+    "Mean_B_Parker": False, "Mean_B_Emini": False, "Mean_B_Flex": False,
+    "Mean_B_Antigenicity": False,
+    "Mean_ElliPro_Residue_Score": False, "Mean_DiscoTope_Score": False,
 }
 # the axis a verdict is based on, best first: the engine's combined score, then agreement, then binding
-PRIMARY = ("Priority_Score", "Agree_Fraction_Best", "Bind_Consensus_Best")
+# The B arm has none of the first three, and the T arms have none of the last two, so one
+# ordered list serves both: the first column present is the axis the verdict is read on.
+PRIMARY = ("Priority_Score", "Agree_Fraction_Best", "Bind_Consensus_Best",
+           "B_Margin", "B_Flag_Fraction", "B_Mean_Agree")
 
 
 # ---------------------------------------------------------------- the panel file
 
 _CLASS_NAMES = {"1": 1, "i": 1, "mhc1": 1, "mhci": 1, "mhc-i": 1, "class1": 1, "classi": 1, "mhc class i": 1,
-                "2": 2, "ii": 2, "mhc2": 2, "mhcii": 2, "mhc-ii": 2, "class2": 2, "classii": 2, "mhc class ii": 2}
+                "2": 2, "ii": 2, "mhc2": 2, "mhcii": 2, "mhc-ii": 2, "class2": 2, "classii": 2, "mhc class ii": 2,
+                # The B arm is not an MHC class at all, but it is the third arm and the column
+                # that names an arm is called "class" everywhere else in the engine, so "B" goes
+                # in the same cell. "3" is accepted because that is the arm's number internally.
+                "3": 3, "b": 3, "bcell": 3, "b cell": 3, "b-cell": 3, "bcells": 3, "b cells": 3,
+                "antibody": 3, "ab": 3, "linear b": 3, "b lymphocyte": 3}
 _POSITIVE = re.compile(r"^(pos|positive|yes|y|true|1|immunogenic|epitope)", re.I)
 _NEGATIVE = re.compile(r"^(neg|negative|no|n|false|0|non-?immunogenic|non-?epitope)", re.I)
 
@@ -126,6 +141,12 @@ def parse_panel(text, default_class=None):
         1, GILGFVFTL, HLA-A*02:01
         2, PKYVKQNTLKLATGM, HLA-DRB1*01:01, positive
         1, LLFGYPVYV,, negative
+        B, KLVALGINAVAYYRG,, positive, ELISA
+
+    The first cell names the arm. "B" (also "b-cell", "antibody") is an antibody epitope:
+    it has no allele, so leave that cell empty. B rows must say so -- a B-cell epitope and
+    a class II epitope overlap completely in length, so nothing in the peptide reveals which
+    one it is, and a row left blank is guessed from length as class I or II.
 
     Alleles may be left empty; the comparison is then allele-agnostic for that peptide.
     Outcome may be left out entirely, in which case every row counts as a tested positive.
@@ -180,8 +201,10 @@ def parse_panel(text, default_class=None):
         cls = _parse_class(rec.get("cls")) or default_class
         if cls is None:                          # fall back to length, and say so
             cls = 1 if len(pep) <= 11 else 2
-            warns.append(f"row {n}: '{pep[:18]}' has no MHC class; guessed class "
-                         f"{'I' if cls == 1 else 'II'} from its length ({len(pep)} aa)")
+            warns.append(f"row {n}: '{pep[:18]}' has no class; guessed class "
+                         f"{'I' if cls == 1 else 'II'} from its length ({len(pep)} aa). "
+                         f"Write 'B' in the first cell if it is an antibody epitope: length "
+                         f"cannot tell a B-cell epitope from a class II one.")
         out = rec.get("outcome") or ""
         if not out:
             outcome = "positive"
@@ -224,7 +247,15 @@ def panel_rows(panel, cls, bounds):
     return out
 
 
-CORE = {1: 8, 2: 9}            # shared stretch that counts as "the same epitope region"
+#: Shared stretch that counts as "the same epitope region". For the T arms this is the
+#: MHC-bound core: two peptides sharing one present the same thing. The B arm has no groove
+#: and no core, so the number means something else -- the contact determinant an antibody
+#: actually reads, which is about five to seven residues. Six is the floor of that range,
+#: and a chance 6-mer match between two short peptides is about one in 6e7, so it is not
+#: loose. Going longer would miss the genuine case this exists for: the same epitope
+#: submitted at another offset or another length, which is routine in B-cell panels where
+#: peptides run from 8 to 25 residues.
+CORE = {1: 8, 2: 9, 3: 6}
 
 VALIDATED_MODES = ("flag", "prefer", "boost", "top")
 NEGATIVE_MODES = ("flag", "demote", "remove")
@@ -248,9 +279,16 @@ def annotate(pep, panel, cls):
     pos = list(pan[pan["Outcome"] == "positive"]["Peptide"]) if len(pan) else []
     neg = set(pan[pan["Outcome"] == "negative"]["Peptide"]) if len(pan) else set()
     k = CORE.get(cls, 9)
-    cores = {}
+    cores, short = {}, []
     for p in pos:
-        for i in range(max(1, len(p) - k + 1)):
+        if len(p) < k:
+            # A panel peptide shorter than the core has no core-length window, so indexing
+            # it would store a key that nothing can match and it would silently never
+            # overlap anything. It is contained whole instead. This matters most on the B
+            # arm, where panel peptides run from 8 to 25 residues and short ones are normal.
+            short.append(p)
+            continue
+        for i in range(len(p) - k + 1):
             cores.setdefault(p[i:i + k], p)
     pos_set = set(pos)
 
@@ -264,6 +302,9 @@ def annotate(pep, panel, cls):
             hit = cores.get(s[i:i + k])
             if hit:
                 return False, False, hit
+        for p in short:
+            if p in s or s in p:
+                return False, False, p
         return False, False, ""
 
     marks = [mark(s) for s in pep["Peptide"]] if len(pep) else []
@@ -318,6 +359,19 @@ def score_flags(pep, rules):
             pep["Priority_Rank"] = range(1, len(pep) + 1)
         pep = pep.reset_index(drop=True)
     return pep, "; ".join(notes)
+
+
+def panel_class(panel):
+    """The one class this panel is about, or None if it mixes classes.
+
+    `analyse` is always called with a single class's panel -- one analysis per arm, so that
+    a peptide is never judged against a mixed baseline -- but it takes the frame, not the
+    number, so it reads the class back off the rows.
+    """
+    if panel is None or not len(panel):
+        return None
+    seen = {int(c) for c in panel["Class"]}
+    return seen.pop() if len(seen) == 1 else None
 
 
 def split_panel(df):
@@ -431,29 +485,53 @@ def verdict(lr):
     return "evidence against", "This score is more typical of non-epitopes than of validated epitopes."
 
 
+BAND = 3                       # +/- residues that still count as "about this length" for the B arm
+
+
 def _groups(scored, panel, cls, length, col):
     """Oriented positives and negatives for one class, matched on length where there are enough.
 
     Score distributions differ by peptide length (a 9-mer and a 15-mer are not comparable), so
     the reference is taken from peptides of the same length; if either group would be too small
     the whole class is used instead and the caller says so.
+
+    The B arm gets a middle tier. Its peptides run from 8 to 25 residues and a panel almost
+    never holds eight positives and eight negatives at one exact length, so exact matching
+    would always collapse straight to the whole class. A band of +/-3 keeps most of the
+    length control and is reported as what it is, not as an exact match.
+
+    Returns (positives, negatives, match) where match is "exact", "similar" or "pooled".
     """
     p = panel[panel["Class"] == cls]
     pos_pep = set(p[p["Outcome"] == "positive"]["Peptide"])
     neg_pep = set(p[p["Outcome"] == "negative"]["Peptide"])
     tbl = scored[scored["Peptide"].isin(pos_pep | neg_pep)]
-    same = tbl[tbl["Peptide"].str.len() == length] if length else tbl
-    for frame, matched in ((same, True), (tbl, False)):
+    lens = tbl["Peptide"].str.len()
+    tiers = [(tbl[lens == length] if length else tbl, "exact")]
+    if length and cls == 3:
+        tiers.append((tbl[(lens - length).abs() <= BAND], "similar"))
+    tiers.append((tbl, "pooled"))
+    for frame, matched in tiers:
         pos = _oriented(frame[frame["Peptide"].isin(pos_pep)][col], col).dropna().tolist()
         neg = _oriented(frame[frame["Peptide"].isin(neg_pep)][col], col).dropna().tolist()
-        if (len(pos) >= MIN_GROUP and len(neg) >= MIN_GROUP) or not matched:
+        if (len(pos) >= MIN_GROUP and len(neg) >= MIN_GROUP) or matched == "pooled":
             return pos, neg, matched
-    return [], [], False
+    return [], [], "pooled"
 
 
-def caveats(panel, n_pos, n_neg, decoys, allele_agnostic):
+def caveats(panel, n_pos, n_neg, decoys, allele_agnostic, cls=None):
     """What the numbers cannot tell you. Always reported with the result, never buried."""
     out = []
+    if cls == 3:
+        out.append("This is the B-cell arm: there is no allele and no binding prediction. The query is "
+                   "read against the panel on propensity and, where a structure was used, surface "
+                   "exposure. Those are weaker signals than MHC binding, so expect smaller likelihood "
+                   "ratios here than the T arms give on a panel of the same size -- a ratio near 1 means "
+                   "the arm could not separate the groups, not that the peptide is uninteresting.")
+        out.append("A linear B-cell epitope is only part of the story. Most antibodies bind conformational "
+                   "epitopes, which a tested-negative linear peptide does not rule out: the peptide may "
+                   "simply not hold the shape it has in the folded protein. Read 'negative' here as "
+                   "'not an epitope as a free peptide'.")
     if decoys:
         out.append("The negatives are length-matched decoys from the host proteome, not peptides that were tested "
                    "and failed. They are a weaker comparison: a decoy is only probably not an epitope. Add rows with "
@@ -461,9 +539,16 @@ def caveats(panel, n_pos, n_neg, decoys, allele_agnostic):
     if n_pos < MIN_GROUP or n_neg < MIN_GROUP:
         out.append(f"The baseline is small ({n_pos} positive, {n_neg} negative). Percentiles and ratios from groups "
                    f"this size are noisy; treat the verdict as a hint, not a measurement.")
-    out.append("Published epitopes were often found because a predictor flagged them, and they are skewed towards "
-               "well-studied alleles such as HLA-A*02:01. A pipeline that ranks them highly is therefore partly "
-               "agreeing with the predictors that found them, not independently confirming them.")
+    if cls == 3:
+        out.append("Published B-cell epitopes were often found because a predictor flagged them, and they are "
+                   "skewed towards the accessible, charged, flexible stretches these very scales favour. A "
+                   "pipeline that ranks them highly is therefore partly agreeing with the predictors that "
+                   "found them, not independently confirming them. The skew is towards regions rather than "
+                   "towards alleles, but it is the same circularity.")
+    else:
+        out.append("Published epitopes were often found because a predictor flagged them, and they are skewed towards "
+                   "well-studied alleles such as HLA-A*02:01. A pipeline that ranks them highly is therefore partly "
+                   "agreeing with the predictors that found them, not independently confirming them.")
     if len(panel) and (panel["Assay"] == "").all():
         out.append("No assay was given for the panel. 'Positive' covers tetramer staining, IFN-gamma ELISpot and "
                    "MHC binding, which ask different questions: a peptide that binds MHC is not necessarily "
@@ -473,7 +558,7 @@ def caveats(panel, n_pos, n_neg, decoys, allele_agnostic):
         if len(kinds) > 1:
             out.append("The panel mixes assays (" + ", ".join(kinds[:5]) + "). They ask different questions, so the "
                        "baseline is wider than any single assay would give.")
-    if allele_agnostic:
+    if allele_agnostic and cls != 3:
         out.append("Some panel peptides carry no allele, so for those the comparison uses each peptide's best score "
                    "over the alleles of the run rather than a matched allele.")
     return out
@@ -501,6 +586,7 @@ def analyse(scored, panel, queries, columns=None):
     neg_all = set(panel[panel["Outcome"] == "negative"]["Peptide"])
     decoys = bool(scored.attrs.get("decoys"))
     agnostic = bool(len(panel)) and any(not a for a in panel["Alleles"])
+    only_cls = panel_class(panel)
 
     # how well each column separates the panel's own positives from its negatives
     panel_cls = sorted(set(panel["Class"])) or [1]
@@ -537,7 +623,8 @@ def analyse(scored, panel, queries, columns=None):
                        "pct_of_negatives": None if percentile_of(v, neg) is None else round(percentile_of(v, neg), 1),
                        "positives_at_least_as_good": None if share is None else round(100 * share, 1),
                        "likelihood_ratio": None if lr is None else round(lr, 2),
-                       "n_pos": len(pos), "n_neg": len(neg), "length_matched": matched}
+                       "n_pos": len(pos), "n_neg": len(neg),
+                       "length_matched": matched == "exact", "length_match": matched}
             if col == primary:
                 best = lr
         label, why = verdict(best)
@@ -550,4 +637,4 @@ def analyse(scored, panel, queries, columns=None):
     return {"queries": out, "primary": primary,
             "panel": {"n_positive": n_pos, "n_negative": n_neg, "decoys": decoys,
                       "separation": sep, "classes": panel_cls},
-            "caveats": caveats(panel, n_pos, n_neg, decoys, agnostic)}
+            "caveats": caveats(panel, n_pos, n_neg, decoys, agnostic, only_cls)}
