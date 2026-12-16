@@ -16,7 +16,8 @@ environment variables are all still found and used if that is what is on disk.
 | What | Status |
 |---|---|
 | **Pipeline** tab: one form, nine models, chained, filters, per-peptide summary | working |
-| **B-cell arm**: linear epitopes from sequence, four propensity scales (`bcell_scales.py`) | working (stage 1; values not yet checked against IEDB) |
+| **B-cell arm**, sequence sub-arm: linear epitopes, four propensity scales (`bcell_scales.py`) | working (values not yet checked against IEDB) |
+| **B-cell arm**, structure sub-arm: ElliPro and DiscoTope-3.0 over an uploaded or fetched structure (`bcell_structure.py`, `bcell_struct_predictors.py`) | working (both tools optional; absent means sequence-only, not a failed run) |
 | **Simulation** tab: epitopes → T/B/antibody response over months (`immune_sim/`) | working, validated out-of-sample |
 | NetMHCpan 4.2: binding affinity + eluted ligand (`MHC1/BA_EL_scripts/`) | working, runs in parallel |
 | MixMHCpred 3.0: presentation (`MHC1/BA_EL_scripts/`) | working (reproduces the authors' test output) |
@@ -187,7 +188,7 @@ copied by hand:
    VaxiJen's own for the protein model, 0.5 for tumour and some virus models.
 5. **Build**, with the construct, its coverage and its junctions recomputed from what survived.
 
-## The B-cell arm: linear epitopes, from sequence
+## The B-cell arm: antibody epitopes, from sequence and from structure
 
 The third arm answers "where would antibody bind?", and it is shaped differently from the two T-cell
 arms because a B-cell epitope has no MHC and no allele. Its finest grain is **residue x predictor**
@@ -212,8 +213,49 @@ propensity, 7, thresholded at the protein's own mean but never below 1.0).
   passed off as a 7-residue one.
 - Candidates reach the **Construct** tab's B-cell box through the same basket as the T arms.
 
-**Two honest limits.** These are *linear* epitopes; most neutralising antibodies bind conformational
-epitopes, which no sequence-only method can see. And the scales' per-residue values have **not** been
+### The structure sub-arm
+
+The scales read sequence alone, so they can only find *linear* epitopes. Turn on **Also predict from
+structure** and a second sub-arm runs two external tools over a 3D structure: **ElliPro** (protrusion
+from an ellipsoid fit, which also yields conformational patches) and **DiscoTope-3.0** (ESM-IF1
+inverse-folding embeddings and a 100-model XGBoost ensemble). Both are separate programs, neither is
+bundled, and if neither can run the arm falls back to the scales and says which it could not reach --
+an installation with no structure tools still gets a complete B arm, not a failed run.
+
+Coordinates come from whichever route you give, most specific first: an **upload**, an explicit
+**UniProt accession**, or the pasted sequence itself -- checksummed with CRC64, looked up in UniProt
+and its AlphaFold model fetched. The checksum covers the whole sequence, so a mature chain will not
+match its own precursor entry; give the accession in that case, and the alignment carries the
+numbering offset for you.
+
+The two sub-arms are **counted separately and never pooled**. Four sequence scales and two structure
+predictors answer different questions from different evidence, and a majority across the pool would
+let either side outvote the other by arithmetic rather than agreement. `b_require` says how they
+combine (`any`, `both`, `sequence`, `structure`), and `B_Concordant` marks residues both sub-arms
+flagged -- the most selective view the arm offers.
+
+Two things make this trustworthy rather than merely plausible:
+
+- **Numbering.** Structure residue numbers are the depositor's, not the sequence's. Every structure
+  residue is aligned to the pasted sequence and carries the position it maps to, or nothing;
+  predictions that cannot be placed are dropped rather than renumbered by assumption. A structure of
+  a different protein is refused outright.
+- **Confidence.** ElliPro scores *protrusion*, and a predicted model draws its low-confidence regions
+  as extended ribbons, which protrude by construction -- so it reliably ranks the coordinates the
+  model least believes as its top hits. On the real AlphaFold model of human proinsulin, ElliPro's
+  best linear epitope had 36 of its 39 residues below pLDDT 50. With the gate on (the default) those
+  votes are withheld, the scores are still reported, and the residues are marked. On a confident model
+  it does nothing at all: on the AlphaFold model of hen egg lysozyme (mean pLDDT 98.2) the results are
+  identical with it on and off.
+
+Conformational patches are carried as per-residue annotation (`B_Discont_*`), never as peptides:
+their residues are contiguous in space, not in sequence, and a linear peptide cut from one does not
+reproduce the epitope.
+
+**Three honest limits.** These scales find only *linear* epitopes; conformational ones need the
+structure sub-arm, and even then they are reported as annotation rather than as synthesisable
+peptides. DiscoTope needs PyTorch and ~1.7 GB of weights, so it is absent from most installations.
+And the scales' per-residue values have **not** been
 checked against IEDB's own output -- there is no offline reference to check them against. The window
 arithmetic and each scale's defining invariant are pinned by `test_bcell.py`; the values are not. One
 discrepancy is already known and handled: the Emini table shipped here has a geometric mean of 0.584

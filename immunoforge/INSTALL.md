@@ -717,6 +717,96 @@ just notes that it was not checked.
 
 ---
 
+## 9b. The B-cell structure predictors (optional)
+
+The B-cell arm works out of the box: its four propensity scales ship with the engine and need
+nothing installed. These two add the **structure sub-arm**, which reads a 3D structure instead of
+the sequence. Both are optional and independent — install one, both, or neither. With neither, a run
+that asks for the structure sub-arm still completes from the scales and says which tool it could not
+reach.
+
+### ElliPro (small, no Python)
+
+Needs a JRE and a 20 MB JAR.
+
+```bash
+sudo apt install -y default-jre
+mkdir -p ~/epitope-tools/ellipro
+curl -L -o ~/epitope-tools/ellipro/ElliPro.jar https://downloads.iedb.org/tools/ellipro/LATEST/ElliPro.jar
+```
+
+The engine looks in `~/epitope-tools/ellipro/`, `~/epitope-tools/`, `/opt/ellipro/` and `/opt/`, and
+at `$IMMUNOFORGE_ELLIPRO_JAR` if you put it elsewhere:
+
+```bash
+export IMMUNOFORGE_ELLIPRO_JAR=/path/to/ElliPro.jar
+```
+
+### DiscoTope-3.0 (large: PyTorch and ~1.7 GB of weights)
+
+This is the heaviest tool in the engine. Budget about 4 GB of downloads and 6 GB on disk.
+
+```bash
+git clone --depth 1 https://github.com/Magnushhoie/discotope3_web.git ~/epitope-tools/discotope3_web
+cd ~/epitope-tools/discotope3_web
+unzip -q models.zip                     # the 100-model XGBoost ensemble; the code will not start without it
+export DISCOTOPE3_DIR=~/epitope-tools/discotope3_web
+```
+
+Give it **its own interpreter**. It pins `scikit-learn==1.7.*`, and on a newer scikit-learn it fails
+at startup with ``_estimator_type undefined`` — sklearn 1.8 removed the attribute that xgboost still
+reads. Sharing the engine's environment therefore means downgrading scikit-learn for everything else,
+which is not worth it:
+
+```bash
+python3 -m venv --system-site-packages ~/epitope-tools/discotope3_web/venv
+~/epitope-tools/discotope3_web/venv/bin/pip install -r ~/epitope-tools/discotope3_web/requirements.txt
+~/epitope-tools/discotope3_web/venv/bin/pip install "scikit-learn==1.7.*"
+```
+
+Then point the engine at it, in Settings or in `immunoforge_config.json`:
+
+```json
+{"models": {"discotope": {"home": "~/epitope-tools/discotope3_web",
+                          "python": "~/epitope-tools/discotope3_web/venv/bin/python"}}}
+```
+
+The ESM-IF1 weights (1.7 GB) are **not** in the clone. They are fetched by `torch.hub` from
+`dl.fbaipublicfiles.com` on the first prediction and cached in `~/.cache/torch/hub/checkpoints/`, so
+the first run is slow and needs network. To fetch them ahead of time:
+
+```bash
+mkdir -p ~/.cache/torch/hub/checkpoints
+curl -L -o ~/.cache/torch/hub/checkpoints/esm_if1_gvp4_t16_142M_UR50.pt \
+  https://dl.fbaipublicfiles.com/fair-esm/models/esm_if1_gvp4_t16_142M_UR50.pt
+```
+
+### If you already have epitope-compare
+
+Where `epicmp` is importable, the engine uses its locators, so a DiscoTope checkout and an ElliPro
+JAR that `epicmp` already knows about are found without any of the variables above.
+
+### Checking
+
+Settings reports both. From a shell:
+
+```bash
+python3 -c "import bcell_struct_predictors as b; print(b.availability())"
+```
+
+Each entry is either available, or carries the reason and the variable that fixes it.
+
+### Two things worth knowing before you trust the output
+
+- **ElliPro on a predicted model.** It scores *protrusion*, and AlphaFold draws its low-confidence
+  regions as extended ribbons, which protrude by construction — so it tends to rank the coordinates
+  the model least believes as its top hits. The pLDDT gate is on by default and withholds those
+  votes; leave it on unless the structure is experimental, where the B-factor column is not pLDDT.
+- **Fetching costs two network calls**, to UniProt and to the EBI. Turn off *Look the sequence up*
+  to keep a run offline, and upload a structure or give an accession instead.
+
+---
+
 ## 10. Environment variables
 
 All optional; each can be set in `immunoforge_config.json` instead.

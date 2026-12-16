@@ -329,13 +329,67 @@ borrows epicmp's *predictor adapters* and nothing else.
 2. **BepiPred-3.0** behind `common/discover.py`, with graceful absence.
 3. **Three-way regions** and the report's region map.
 4. **Structure sub-arm:** upload, chain alignment (§8.6), ElliPro, then
-   DiscoTope-3.0, then sub-arm concordance.
-5. *(Later)* optional ESMFold for sequence-only antigens.
+   DiscoTope-3.0, then sub-arm concordance. **Done**, with one change of plan:
+   acquisition is not upload-only. A pasted sequence is checksummed (CRC64),
+   looked up in UniProt and its AlphaFold model fetched, so the common case
+   needs no file at all. Upload and an explicit accession remain, and are tried
+   first.
+5. *(Dropped)* optional ESMFold for sequence-only antigens. The free ESMFold
+   API is retired — `api.esmatlas.com/foldSequence/v1/pdb/` answers 410 and
+   points at a successor that needs a key — so folding on demand is no longer a
+   drop-in. The AlphaFold DB lookup covers the same need for anything with a
+   UniProt entry, and upload covers the rest.
 6. *(Next pass)* B-cell in the Comparison tab.
 
 Stages 1–3 are the first useful unit: after them, a single run over a pasted
 protein gives you CTL, HTL and B-cell candidates, ranked together, flowing into
 a construct. Stage 4 is what makes the arm use the tooling you already own.
+
+### What stage 4 turned up
+
+Two things were learned by running the tools rather than reading about them,
+and both changed the design.
+
+**The confidence trap.** ElliPro scores *protrusion* from an ellipsoid fit. A
+predicted model draws its low-confidence regions as extended, floppy ribbons,
+which protrude maximally by construction — so ElliPro systematically ranks the
+coordinates the model least believes as its top hits. On the real AlphaFold
+model of human proinsulin, ElliPro's top-scoring linear epitope (45–83) had
+**36 of its 39 residues below pLDDT 50**, AlphaFold's own "do not interpret"
+line. The prediction is not even wrong — proinsulin's C-peptide really is an
+exposed loop — but the method cannot tell an exposed loop from a region it
+failed to place, and without pLDDT neither can the reader. Hence the gate,
+on by default: where the model does not believe its coordinates the structure
+vote is withheld, the score is still reported, and the residue is marked. It
+is proportionate rather than blanket — on the AlphaFold model of hen egg
+lysozyme (mean pLDDT 98.2, no residue below 50) the results are **identical**
+with the gate on and off.
+
+**Numbering is the silent failure.** Structure residue numbers are whatever the
+depositor chose, and reporting an epitope at structure numbering against a
+sequence indexed from 1 produces output that looks entirely reasonable. Every
+structure residue is therefore aligned to the pasted sequence and carries the
+position it maps to, or nothing. Identity is measured *inside the mapped
+region* and overlap separately, which is what lets a cleaved signal peptide
+through (mature lysozyme against the P00698 precursor: 100% identity, −18
+offset) while refusing an unrelated protein.
+
+A sanity check, not a benchmark. On hen egg lysozyme, against the eight
+antibody contact residues mapped for HyHEL-5 and HyHEL-10:
+
+| view | covers | known contacts | enrichment |
+|---|---|---|---|
+| sequence scales | 34% | 5/8 | 1.8× |
+| ElliPro | 40% | 8/8 | 2.5× |
+| DiscoTope-3.0 | 28% | 8/8 | 3.6× |
+| either sub-arm | 61% | 8/8 | 1.6× |
+| **both concur** | **20%** | **5/8** | **3.1×** |
+
+One antigen and eight residues, so this settles nothing about accuracy. What
+it does show is that the plumbing is right, that the structure predictors add
+real signal over the scales, and that the *union* of the two sub-arms is the
+least selective view on offer — worth remembering when reading a run that used
+the default `b_require: any`.
 
 Stage 1 is deliberately first even though all four predictors are agreed: it is
 the only stage that touches `pipeline_dual.py`, `regions.py`, `consensus.py`,

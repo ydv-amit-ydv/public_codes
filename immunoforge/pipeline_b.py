@@ -56,6 +56,14 @@ def normalise(params):
             "scales": [s.key for s in scales.SCALES if models[s.key.lower()]]}
 
 
+def _cfg_path(model, key):
+    """A path from Settings for one of the structure tools, or "" if unset."""
+    try:
+        return (config.model(model) or {}).get(key) or ""
+    except Exception:
+        return ""
+
+
 def _normalise_structure(st):
     """Normalise the structure sub-arm's parameters, or None if it is off.
 
@@ -97,9 +105,14 @@ def _normalise_structure(st):
         # Looking a sequence up in UniProt and downloading a model are network
         # calls, so they are opt-out and named as what they are.
         "fetch": bool(st.get("fetch", True)),
-        "ellipro_jar": st.get("ellipro_jar") or None,
-        "discotope_dir": st.get("discotope_dir") or None,
-        "discotope_python": st.get("discotope_python") or None,
+        # Settings supplies the paths unless the request overrides them, so an
+        # installation configures these once rather than on every run. Both
+        # tools are optional, so an unknown model giving {"enabled": False}
+        # here is the ordinary case and not an error.
+        "ellipro_jar": st.get("ellipro_jar") or _cfg_path("ellipro", "command")
+                       or _cfg_path("ellipro", "home") or None,
+        "discotope_dir": st.get("discotope_dir") or _cfg_path("discotope", "home") or None,
+        "discotope_python": st.get("discotope_python") or _cfg_path("discotope", "python") or None,
         "min_score": float(st.get("min_score", 0.5)),
         "max_dist": int(st.get("max_dist", 6)),
         "threshold": float(st.get("threshold", 0.90)),
