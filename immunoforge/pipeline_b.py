@@ -152,9 +152,10 @@ def preview(params):
         warns.append("No sequence to scan for B-cell epitopes.")
     if scales.EMINI_TABLE_UNVERIFIED and "EMINI" in p["scales"]:
         warns.append(scales.EMINI_TABLE_NOTE)
-    if p.get("bepipred") and bepipred.locate_bepipred(_cfg_path("bepipred", "dir")).available:
-        plan.append({"name": "bcell_bepipred", "label": "BepiPred-3.0 (ESM-2 embeddings)",
-                     "work": int(n), "weight": timing.expected_seconds("bcell_bepipred", n)})
+    if p.get("bepipred") and not bepipred.locate_bepipred(_cfg_path("bepipred", "dir")).available:
+        warns.append(
+            "BepiPred-3.0 was asked for but is not installed, so the sequence "
+            "sub-arm runs on the four propensity scales alone. See INSTALL.md 9a.")
     st = p.get("structure")
     if st:
         tools = [k for k in STRUCTURE_MODEL_KEYS if st["models"].get(k)]

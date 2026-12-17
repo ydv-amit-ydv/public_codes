@@ -17,7 +17,7 @@ environment variables are all still found and used if that is what is on disk.
 |---|---|
 | **Pipeline** tab: one form, nine models, chained, filters, per-peptide summary | working |
 | **B-cell arm**, sequence sub-arm: linear epitopes, four propensity scales (`bcell_scales.py`) | working (values not yet checked against IEDB) |
-| **B-cell arm**, sequence sub-arm: BepiPred-3.0, a fifth voter (`bcell_bepipred.py`) | adapter written and tested offline; **not yet run against the live tool** |
+| **B-cell arm**, sequence sub-arm: BepiPred-3.0, a fifth voter (`bcell_bepipred.py`) | working (verified against a live run) |
 | **B-cell arm**, structure sub-arm: ElliPro and DiscoTope-3.0 over an uploaded or fetched structure (`bcell_structure.py`, `bcell_struct_predictors.py`) | working (both tools optional; absent means sequence-only, not a failed run) |
 | **B-cell arm** in the Comparison tab and the wet-lab panel (`B` rows, whole-peptide scoring) | working |
 | **Simulation** tab: epitopes → T/B/antibody response over months (`immune_sim/`) | working, validated out-of-sample |
@@ -280,6 +280,19 @@ joins their agreement count: `B_Seq_Run` reads **5** where it ran and **4** wher
 agreement rule is applied against that number rather than a fixed one. Installing or removing it
 therefore changes the denominator honestly instead of silently changing how hard the rule is to pass.
 `B_Scales_Above` and `B_Scales_Run` keep meaning the four scales alone.
+
+On hen egg lysozyme, against the same 8 mapped antibody contacts the structure sub-arm was checked
+on, BepiPred is the more selective voter and adding it **sharpens** the sub-arm rather than widening
+it. One protein and 8 contacts is a sanity check, not a benchmark:
+
+| view | covers | known contacts | enrichment |
+|---|---|---|---|
+| the four scales alone | 54.3 % | 8/8 | 1.84× |
+| BepiPred-3.0 alone | 39.5 % | 7/8 | 2.21× |
+| sequence sub-arm, majority of 5 | 41.1 % | 7/8 | 2.13× |
+
+The scales reach all eight, but by flagging over half the protein. BepiPred misses one and flags a
+third less. Which you prefer is a real choice, and the run reports both counts so it stays yours.
 
 Two limits the run reports rather than hides:
 

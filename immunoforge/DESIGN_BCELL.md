@@ -362,6 +362,22 @@ borrows epicmp's *predictor adapters* and nothing else.
    truncates at 1022 residues by writing *fewer rows*, which is reported rather
    than silently absorbed. Its output carries no position column, so the residue
    letters are checked against the input before the profile is used.
+
+   **What the live run turned up**, after the adapter had been written and its
+   fixtures all passed:
+
+   - `plotly` is a hard dependency of the CLI even when no figure is wanted, so
+     a readiness check that tested only `esm` and `torch` reported a tool as
+     ready that then failed at its first call. The check now tests everything
+     the CLI imports.
+   - A `NameError` in `preview()` that **no offline test could have caught**:
+     the stage block had been pasted into `preview()` as well as `stage_plan()`,
+     where there is no `plan` to append to. It fires only on a machine that
+     actually has BepiPred, which no test machine did. There is now a
+     regression test that fakes the locator to be that machine.
+
+   Neither bug was in the parsing, which is where the care had gone. Both were
+   in the seam between "the tool is installed" and "the tool works".
 3. **Three-way regions** and the report's region map.
 4. **Structure sub-arm:** upload, chain alignment (§8.6), ElliPro, then
    DiscoTope-3.0, then sub-arm concordance. **Done**, with one change of plan:

@@ -259,6 +259,7 @@ assert config.model("bigmhc")["home"] == bm_home and config.model("bigmhc")["pyt
 assert config.tmp_dir().endswith("epitope_engine")
 
 import server                            # noqa: E402
+import pipeline_b                        # noqa: E402  (after server, which sets sys.path)
 from werkzeug.test import Client                # noqa: E402
 auto = Client(server.application)
 assert not os.path.exists(CFG)                  # nothing configured at all
@@ -1648,6 +1649,31 @@ assert set(_master["B_Scales_Run"]) == {4}, "and the scales are all four of them
 assert "Vote_BEPIPRED" not in _master.columns, "no column for a tool that did not run"
 
 print("B-cell comparison ok: panel rows, whole-peptide scoring, verdicts, scan ride-along")
+# ... and when it IS installed, preview must still work. This is a regression test
+# for a real bug: the stage block was pasted into preview() as well as stage_plan(),
+# where there is no `plan` to append to, so every run raised NameError -- but only
+# on a machine that had BepiPred, which no test machine did. It took a live run to
+# find. Faking the locator reproduces that machine in a tenth of a second.
+import bcell_bepipred as _bpmod                                                   # noqa: E402
+_real_locate = _bpmod.locate_bepipred
+_bpmod.locate_bepipred = lambda path=None: _bpmod.ToolStatus("bepipred", True, path="/fake")
+try:
+    _pv3 = pipeline_b.preview({"text": ">q\nMKTWWQQYYRNTDGSTDYGILQ", "mode": "scan",
+                               "bepipred": True})
+    assert isinstance(_pv3.get("warnings"), list), _pv3
+    assert not any("BepiPred-3.0 was asked for but is not installed" in w
+                   for w in _pv3["warnings"]), "installed: no absence warning"
+    _plan3 = pipeline_b.stage_plan(pipeline_b.normalise(
+        {"text": ">q\nMKTWWQQYYRNTDGSTDYGILQ", "mode": "scan", "bepipred": True}), 22)
+    assert [x["name"] for x in _plan3] == ["bcell_scales", "bcell_bepipred", "bcell_merge"], _plan3
+finally:
+    _bpmod.locate_bepipred = _real_locate
+
+# asked for but absent: a warning that names the loss, not a silent omission
+_pv4 = pipeline_b.preview({"text": ">q\nMKTWWQQYYRNTDGSTDYGILQ", "mode": "scan", "bepipred": True})
+assert any("not installed" in w and "propensity scales alone" in w for w in _pv4["warnings"]), _pv4["warnings"]
+
 print("BepiPred absence ok: no stage, four voters, run completes on the scales")
+print("BepiPred presence ok: preview and stage plan hold up when the tool is there")
 
 print("all tests passed")

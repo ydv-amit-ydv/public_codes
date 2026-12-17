@@ -68,6 +68,13 @@ DEFAULT_THRESHOLD = 0.1512
 #: ESM-2 650M's context length. Past this BepiPred emits a shorter profile.
 ESM_CONTEXT = 1022
 
+#: What BepiPred's CLI imports before it will do anything. Found by running it:
+#: ``plotly`` is not optional even when no figure is wanted, because the CLI
+#: imports its plotting module unconditionally. Checking only the obvious two
+#: (esm, torch) reported a tool as ready that then failed at its first call.
+REQUIRES = ("esm", "torch", "pandas", "numpy", "plotly")
+PIP_NAMES = ("fair-esm", "torch", "pandas", "numpy", "plotly")
+
 #: Residues ESM-2 accepts. Anything else makes BepiPred exit, so it is caught here.
 ACCEPTED = set("LAGVSERTIDPKQNFYMHWCXBUZO.-")
 
@@ -137,7 +144,7 @@ def bepipred_status(path: Optional[str] = None,
         return ToolStatus("bepipred", False,
                           f"interpreter not found: {exe}", st.path)
     try:
-        r = subprocess.run([exe, "-c", "import esm, torch"],
+        r = subprocess.run([exe, "-c", f"import {', '.join(REQUIRES)}"],
                            capture_output=True, text=True, timeout=120)
     except Exception as e:                                   # noqa: BLE001
         return ToolStatus("bepipred", False, f"could not run {exe}: {e}", st.path)
@@ -146,8 +153,8 @@ def bepipred_status(path: Optional[str] = None,
         return ToolStatus(
             "bepipred", False,
             "BepiPred-3.0 is present but its dependencies are not importable by "
-            f"{exe}: install fair-esm and torch (pip install fair-esm torch), or "
-            "point the arm at the interpreter of the environment where they are."
+            f"{exe}: pip install {' '.join(PIP_NAMES)}, or point the arm at the "
+            "interpreter of the environment where they are."
             + (f" {last}" if last else ""),
             st.path)
     return st

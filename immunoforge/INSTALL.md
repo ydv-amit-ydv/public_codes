@@ -732,8 +732,12 @@ Its pinned 2022 requirements do not build on current Python. Install the
 dependencies it actually needs instead — any recent versions work:
 
 ```bash
-pip install fair-esm torch pandas numpy
+pip install fair-esm torch pandas numpy plotly
 ```
+
+`plotly` is not optional: BepiPred's CLI imports its plotting module
+unconditionally, even when no figure is asked for, and without it the run fails
+at its first call.
 
 Then point the engine at it, either with an environment variable:
 
