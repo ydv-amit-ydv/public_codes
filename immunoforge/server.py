@@ -8,6 +8,7 @@ only needs flask and pandas. Settings are re-read on every request, so saving in
 the GUI takes effect immediately.
 """
 import json
+import re
 import os, subprocess, sys, threading, time, uuid
 
 from flask import Flask, jsonify, request, send_file
@@ -382,7 +383,35 @@ def health_bepipred(deep):
     return checks
 
 
-HEALTH = {"bepipred": health_bepipred, "netmhcpan": health_netmhcpan, "mixmhcpred": health_mixmhcpred, "mhcflurry": health_mhcflurry,
+def health_ellipro(deep):
+    """ElliPro: the B arm's structure sub-arm, optional like the rest of that arm.
+
+    Both of these were wired into the arm and tested long before they had a card here, so
+    the one page that is supposed to say what is installed was the only place they did not
+    exist: the arm would quietly run without them and nothing on screen said why.
+    """
+    import bcell_struct_predictors as _bs
+    m = config.model("ellipro") or {}
+    st = _bs.ellipro_status(m.get("jar") or None)
+    return [_check("ElliPro.jar", st.available,
+                   (st.path or st.reason or "") + _auto(m, "jar"))]
+
+
+def health_discotope(deep):
+    """DiscoTope-3.0: structure sub-arm, optional. See health_ellipro."""
+    import bcell_struct_predictors as _bs
+    m = config.model("discotope") or {}
+    st = _bs.discotope_status(m.get("dir") or None, m.get("python") or None)
+    checks = [_check("DiscoTope-3.0 checkout", st.available,
+                     (st.path or st.reason or "") + _auto(m, "dir"))]
+    ep = _bs.epicmp_status()
+    checks.append(_check("epitope-compare (optional)", True,
+                         ep.path if ep.available else
+                         "not installed - only needed if you want it to locate these two for you"))
+    return checks
+
+
+HEALTH = {"bepipred": health_bepipred, "ellipro": health_ellipro, "discotope": health_discotope, "netmhcpan": health_netmhcpan, "mixmhcpred": health_mixmhcpred, "mhcflurry": health_mhcflurry,
           "prime": health_prime, "iedb_bundle": health_iedb_bundle, "bigmhc": health_bigmhc,
           "mixmhc2pred": health_mixmhc2pred, "iedb_bundle_ii": health_iedb_bundle_ii,
           "screen": health_screen, "immuscope": health_immuscope, "tlimmuno2": health_tlimmuno2,
@@ -1051,6 +1080,96 @@ def api_update_repair():
 @main.get("/api/update/repair")
 def api_update_repair_status():
     return jsonify(selfupdate.repair_status())
+
+
+#: What the page will take as an installable archive. The installer works out which tool
+#: each one is for and refuses anything it does not recognise, so this list only has to
+#: keep obviously-wrong files from being written to disk at all.
+ARCHIVE_EXTS = (".tar.gz", ".tgz", ".zip")
+#: NetMHCIIpan's data archive is the biggest of these at a little over 1 GB.
+ARCHIVE_MAX_BYTES = 6 * 1024 * 1024 * 1024
+#: The names --archive understands after KIND=; the page offers these when a file's own
+#: name is ambiguous (DTU call every data download data.tar.gz).
+ARCHIVE_KINDS = ("netmhcpan", "netmhcpan-data", "netmhciipan", "netmhciipan-data",
+                 "pwmdef", "iedb1", "iedb2", "bepipred")
+
+
+def _archive_upload_dir():
+    return os.path.join(config.run_dir("uploads"), "archives")
+
+
+@main.post("/api/install/archive")
+def api_install_archive():
+    """Install a tool from an archive the user downloaded themselves.
+
+    This exists because of NetMHCpan: DTU will not let anything download it for you, so the
+    file arrives in someone's Downloads folder and the install then has to happen by hand.
+    Handing it to this page is the whole job - it runs the same installer the terminal
+    does, with --archives-only so one upload does not start a full install as a side
+    effect, and the existing repair log reports it.
+
+    The browser never names the file on disk. Its name is kept only because the installer
+    identifies a tarball by its basename, and it is reduced to a bare, safe name first; a
+    request cannot choose a directory, an extension outside ARCHIVE_EXTS, or a `kind`
+    outside ARCHIVE_KINDS. What is inside the archive is the installer's business: it lists
+    the members and refuses absolute and ../ paths before unpacking anything.
+    """
+    if _job_running():
+        return jsonify(ok=False, error="A run is going. Wait for it to finish before installing."), 409
+    st = selfupdate.repair_status()
+    if st.get("running"):
+        return jsonify(ok=False, error="An install is already running; watch the log below."), 409
+
+    f = request.files.get("file")
+    if f is None or not (f.filename or "").strip():
+        return jsonify(ok=False, error="No file was uploaded."), 400
+
+    base = os.path.basename((f.filename or "").replace("\\", "/")).strip()
+    low = base.lower()
+    ext = next((e for e in ARCHIVE_EXTS if low.endswith(e)), None)
+    if not ext:
+        return jsonify(ok=False, error=f"{base or 'That file'} is not an archive; expected "
+                                       f"one of {', '.join(ARCHIVE_EXTS)}."), 400
+    # keep the name (the installer reads it to tell netMHCpan from its data archive) but
+    # only the parts of it that cannot mean anything else
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", base).lstrip(".") or ("archive" + ext)
+
+    kind = (request.form.get("kind") or "").strip().lower()
+    if kind and kind not in ARCHIVE_KINDS:
+        return jsonify(ok=False, error=f"{kind} is not one of {', '.join(ARCHIVE_KINDS)}."), 400
+
+    declared = request.content_length or 0
+    if declared > ARCHIVE_MAX_BYTES:
+        return jsonify(ok=False, error=f"That upload is {declared / 1e9:.1f} GB; the limit is "
+                                       f"{ARCHIVE_MAX_BYTES // (1024 ** 3)} GB."), 413
+
+    # Each upload gets its own fresh directory and keeps its own name. The name has to
+    # survive: ar_kind reads the basename to tell netMHCpan from netMHCpan's data archive,
+    # and prefixing it with anything (a request id, say) makes every file unrecognisable.
+    # The directory is what keeps two uploads of the same name apart.
+    updir = os.path.join(_archive_upload_dir(), uuid.uuid4().hex[:12])
+    os.makedirs(updir, exist_ok=True)
+    path = os.path.join(updir, safe)
+    try:
+        f.save(path)
+    except OSError as e:
+        return jsonify(ok=False, error=f"Could not save the upload: {e}"), 500
+
+    size = os.path.getsize(path)
+    if size == 0 or size > ARCHIVE_MAX_BYTES:
+        os.unlink(path)
+        return jsonify(ok=False, error=("That file is empty." if size == 0 else
+                                        f"That file is {size / 1e9:.1f} GB; the limit is "
+                                        f"{ARCHIVE_MAX_BYTES // (1024 ** 3)} GB.")), 400
+
+    arg = f"{kind}={path}" if kind else path
+    r = selfupdate.repair_start(models_dir=config.search_root(), archives=[arg],
+                                archives_only=True)
+    if not r.get("ok"):
+        os.unlink(path)
+        return jsonify(r), 400
+    return jsonify(ok=True, name=base, size=size,
+                   message=f"Installing from {base} ({size / 1e6:.0f} MB)."), 200
 
 
 @main.post("/api/update/restart")

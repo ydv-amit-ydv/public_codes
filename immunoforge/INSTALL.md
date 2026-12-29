@@ -549,6 +549,13 @@ licence on their site — but the install can be, and is.
    **Linux** version.
 2. Hand whatever they send to the installer. It works out which file is which.
 
+**From the page, if you would rather not use a terminal.** Settings → Engine & updates
+→ **Install from a file you downloaded**: choose the tarball, press **Install it**, and
+the same installer runs with the log underneath. Only the step that file is for runs, so
+one upload cannot set a whole install going. If you upload a `data.tar.gz` and both DTU
+programs are installed, use the dropdown to say which one it belongs to — DTU give every
+data download the same name.
+
 DTU ship 4.2 in two shapes, and which one you get decides whether there is a second file:
 
 **The `dstatic` build — one file, nothing else to fetch.** `netMHCpan-4.2dstatic.Linux.tar.gz`

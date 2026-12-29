@@ -58,6 +58,13 @@ DEFAULT = {
         # "dir" is the checkout; "python" an interpreter that can import the
         # tool's dependencies, when that is not the engine's own.
         "bepipred": {"enabled": True, "dir": "", "python": "", "esm_dir": ""},
+        # The B arm's structure sub-arm. Both are located automatically (an explicit path
+        # here, then their environment variable, then epitope-compare, then the usual
+        # places), so these are empty until someone overrides one. Without an entry each
+        # was treated as an unknown model and reported "disabled in settings" on a card
+        # that could then never say what was actually missing.
+        "ellipro": {"enabled": True, "jar": ""},
+        "discotope": {"enabled": True, "dir": "", "python": ""},
     },
 }
 

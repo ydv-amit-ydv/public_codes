@@ -689,6 +689,37 @@ B, KLVALGINAVAYYRG,, positive, ELISA"></textarea>
    <pre id="updrepairlog" style="max-height:260px;overflow:auto"></pre>
   </div>
  </div>
+
+ <div class="card" id="arcard">
+  <b>Install from a file you downloaded</b> <span class="q" data-h="archive">?</span>
+  <div class="sm muted" style="margin-top:4px">
+   For the tools whose licence will not let anything download them for you &mdash; NetMHCpan
+   and NetMHCIIpan. Request the <b>Linux</b> build from DTU, then drop the tarball here and
+   the unpacking, the execute bits and the data folder are done for you.
+  </div>
+  <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+   <input type="file" id="arfile" accept=".tar.gz,.tgz,.zip">
+   <select id="arkind" class="b" title="Leave on auto unless the file's name is ambiguous">
+    <option value="">work it out from the name</option>
+    <option value="netmhcpan">netMHCpan program</option>
+    <option value="netmhcpan-data">netMHCpan data</option>
+    <option value="netmhciipan">netMHCIIpan program</option>
+    <option value="netmhciipan-data">netMHCIIpan data</option>
+    <option value="pwmdef">MixMHC2pred PWMdef</option>
+    <option value="bepipred">BepiPred-3.0</option>
+    <option value="iedb1">IEDB class I bundle</option>
+    <option value="iedb2">IEDB class II bundle</option>
+   </select>
+   <button class="b" id="arsend" disabled>Install it</button>
+   <span id="armsg" class="sm"></span>
+  </div>
+  <div class="sm muted" style="margin-top:6px">
+   DTU name every data download <code>data.tar.gz</code>, so if you upload one of those and
+   both programs are installed, say which it belongs to above. The
+   <code>dstatic</code> build of NetMHCpan is a single file with its data already inside:
+   upload that one on its own. The log appears under <b>Engine version</b>.
+  </div>
+ </div>
  </div>
 
  <div class="sgroup" id="s_models">
@@ -856,6 +887,7 @@ const HELP = {
  k_panel: "Peptides whose wet-lab outcome you already know. One per line: the <b>class</b> (1/2 or I/II, or <b>B</b> for an antibody epitope), the <b>epitope</b>, and its <b>alleles</b> comma separated (may be left empty, and a class II pair such as HLA-DQA1*05:01/DQB1*02:01 counts as one allele). Then optionally the <b>outcome</b> (positive / negative), the assay and a name. A bare list of peptides works too (every row counts as positive, and the class is taken from the length). A pasted IEDB export is understood by its header (Description, MHC - Allele Names, Qualitative Measure, Assay - Method) &mdash; keep its <i>Negative</i> rows: those are the comparison group.<br><br><b>B-cell rows.</b> Write <b>B</b> in the first cell and leave the allele cell empty. Say it explicitly: a B-cell epitope and a class II one are the same length, so a blank class is guessed as I or II. Each B peptide is scored end to end exactly as given &mdash; a tested peptide is the thing that was tested, and finding a shorter region inside it would score something else. Expect smaller likelihood ratios than the T arms give on a panel of the same size: propensity and surface exposure are weaker signals than MHC binding.",
  k_queries: "The peptides you want judged, one per line or comma separated. They are scored in the same run as the panel, with the same alleles and models, so nothing differs between them except the peptide itself.",
  k_run: "Each class present in the panel runs its own comparison, so a peptide that could belong to either is never judged against a mixed baseline. Nothing is filtered and every model scores every peptide, otherwise the baseline would have holes. Peptides are used exactly as given and never cut: a validated epitope is a specific peptide.",
+ archive: "A few predictors carry licences that forbid anything but a person from downloading them: NetMHCpan and NetMHCIIpan are the ones most people hit. You accept DTU's terms on their site, the tarball lands in your Downloads folder, and this box does the rest - the unpacking, the execute bits that a copy off a Windows drive loses, and putting the data folder where the program actually reads it. Only the step your file is for runs, so uploading one tarball cannot start a whole install behind your back. The file is recognised by its name; DTU give every data download the same name (<code>data.tar.gz</code>), so if you upload one of those and both programs are installed, use the dropdown to say which it belongs to. NetMHCpan's <code>dstatic</code> build is a single file with its data already inside, so there is nothing else to fetch for it.",
  update: "The engine checks the public repository it was cloned from for a newer version. <b>Update now</b> fast-forwards the code folder and lists what changed; the server then has to be restarted to load it. Your runs, settings and caches are in the workspace, outside the code folder, so an update never changes a finished run, and every stored run keeps the version and commit it was produced with. An update is refused while a run is going, and if you have edited tracked files yourself. A copy that was installed by copying files rather than cloning cannot update itself, and the card gives the command instead.",
  host_mode: "Compares each candidate with the host's own proteins (UniProt reference proteome, downloaded once in Settings). <b>Identical</b>: one of its 9-mers occurs exactly in a host protein. <b>Near</b>: a 9-mer with one mismatch. Such peptides may be tolerated or risk autoimmunity. <b>Flag only</b> adds the columns Host_Self, Host_Best_Identity, Host_Best_Protein; the remove options also take them out of the candidates.",
  cluster_by: "What decides that two candidates are the same epitope. <b>Whole peptide</b>: their windows overlap by 70 %. <b>Binding core</b> (class II default): their predicted 9-aa cores overlap by 70 %, so the many 15-25-mers built around one core become one cluster; falls back to the whole peptide when no core was predicted.",
@@ -2407,6 +2439,54 @@ $("updrepair").onclick = () => {
 };
 /* if a repair was already going when the page was opened, pick it back up */
 fetch("api/update/repair").then(r => r.json()).then(d => { if (d.running || d.lines) paintRepair(d); }).catch(() => {});
+
+/* Install from a tarball the user downloaded themselves. The server runs the same
+   installer the terminal does, so the repair log above reports it and the poller is the
+   same one; only the starting shot differs. */
+function arFollow(){
+  clearInterval(repairPoll);
+  const tick = () => fetch("api/update/repair").then(r => r.json()).then(s => {
+    paintRepair(s);
+    if (!s.running) {
+      clearInterval(repairPoll);
+      $("arsend").disabled = !$("arfile").files.length;
+      $("updrepair").disabled = false;
+      checkAll(false);                      /* the card for what was just installed goes green */
+    }
+  }).catch(() => {});
+  tick(); repairPoll = setInterval(tick, 1500);
+}
+$("arfile").onchange = () => {
+  const f = $("arfile").files[0];
+  $("arsend").disabled = !f;
+  $("armsg").className = "sm muted";
+  $("armsg").textContent = f ? (f.name + "  " + (f.size / 1e6).toFixed(0) + " MB") : "";
+};
+$("arsend").onclick = () => {
+  const f = $("arfile").files[0];
+  if (!f) return;
+  $("arsend").disabled = true;
+  $("armsg").className = "sm";
+  $("armsg").textContent = "uploading " + f.name + "...";
+  const fd = new FormData();
+  fd.append("file", f);
+  if ($("arkind").value) fd.append("kind", $("arkind").value);
+  fetch("api/install/archive", {method: "POST", body: fd})
+    .then(r => r.json().then(d => ({ok: r.ok, d})))
+    .then(({ok, d}) => {
+      if (!ok || !d.ok) {
+        $("arsend").disabled = false;
+        $("armsg").className = "sm bad";
+        $("armsg").textContent = d.error || "the upload was refused";
+        return;
+      }
+      $("armsg").className = "sm ok";
+      $("armsg").textContent = d.message || "installing...";
+      $("updrepair").disabled = true;
+      arFollow();
+    })
+    .catch(e => { $("arsend").disabled = false; $("armsg").className = "sm bad"; $("armsg").textContent = "upload failed: " + e; });
+};
 
 $("updrestart").onclick = () => {
   $("updrestart").disabled = true; $("updmsg").textContent = "restarting...";

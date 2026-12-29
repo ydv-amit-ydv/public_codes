@@ -154,8 +154,16 @@ def repair_status():
                 "log": list(_repair["log"])[-400:], "lines": len(_repair["log"])}
 
 
-def repair_start(models_dir=None, light=False):
-    """Run install_tools.sh in the background. Returns at once; follow it with repair_status()."""
+def repair_start(models_dir=None, light=False, archives=(), archives_only=False):
+    """Run install_tools.sh in the background. Returns at once; follow it with repair_status().
+
+    `archives` are files the user downloaded themselves and handed to the page - the
+    licence-gated DTU tarballs, mostly. With `archives_only` the installer does just the
+    steps those files are for, so uploading one tarball cannot set a whole install going.
+    The paths are passed as arguments and never interpolated into a shell string; what is
+    inside an archive is the installer's business, and it refuses absolute and ../ members
+    before unpacking anything.
+    """
     script = os.path.join(ROOT, "install_tools.sh")
     if not os.path.exists(script):
         return {"ok": False, "error": "install_tools.sh is not in this folder."}
@@ -167,7 +175,11 @@ def repair_start(models_dir=None, light=False):
     cmd = ["bash", script]
     if models_dir:
         cmd += ["--dir", models_dir]
-    if not light:
+    for a in archives:
+        cmd += ["--archive", a]
+    if archives_only:
+        cmd += ["--archives-only"]
+    elif not light:
         cmd += ["--iedb"]
 
     def work():

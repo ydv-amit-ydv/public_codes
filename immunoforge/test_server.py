@@ -1687,4 +1687,99 @@ assert any("not installed" in w and "propensity scales alone" in w for w in _pv4
 print("BepiPred absence ok: no stage, four voters, run completes on the scales")
 print("BepiPred presence ok: preview and stage plan hold up when the tool is there")
 
+# ---- installing from an uploaded archive ------------------------------------------
+# NetMHCpan cannot be downloaded by anything but a person with a DTU licence, so the file
+# lands in someone's Downloads folder and the install then happens by hand. The Settings
+# page takes the tarball instead. What is checked here is the part the browser can reach:
+# which files are accepted, that the name the browser sends can never choose a path, and
+# that one upload starts only the step that file is for.
+import tarfile as _tf, uuid as _uuid                                    # noqa: E402
+_updir = os.path.join(TMP, "uploads-src"); os.makedirs(_updir, exist_ok=True)
+_ELF = b"\x7fELF\x02\x01\x01\x00static"
+_arc = os.path.join(_updir, "netMHCpan-4.2dstatic.Linux.tar.gz")
+with _tf.open(_arc, "w:gz") as _t:
+    for _n, _d, _m in (("netMHCpan-4.2/netMHCpan", _ELF, 0o644),
+                       ("netMHCpan-4.2/data/version", b"4.2d\n", 0o644)):
+        _ti = _tf.TarInfo(_n); _ti.size = len(_d); _ti.mode = _m
+        _t.addfile(_ti, io.BytesIO(_d))
+_blob = io.open(_arc, "rb").read()
+
+def _upload(name=None, data=None, kind=None):
+    f = {"file": (io.BytesIO(data if data is not None else _blob),
+                  name or "netMHCpan-4.2dstatic.Linux.tar.gz")}
+    if kind is not None:
+        f["kind"] = kind
+    return auto.post("/api/install/archive", data=f, content_type="multipart/form-data")
+
+# refusals: nothing reaches the installer, and each says what was wrong
+for _name, _data, _kind, _want in (
+        ("holiday.txt", b"not an archive", None, "not an archive"),
+        ("empty.tar.gz", b"", None, "empty"),
+        (None, None, "../../etc", "is not one of"),
+):
+    _r = _upload(_name, _data, _kind)
+    assert _r.status_code == 400, (_name, _kind, _r.status_code, _r.get_json())
+    assert _want in (_r.get_json().get("error") or ""), (_name, _r.get_json())
+assert auto.post("/api/install/archive", data={}, content_type="multipart/form-data"
+                 ).get_json()["error"] == "No file was uploaded."
+
+# the browser names the file, so the name must never be able to name a place. The upload
+# below would land in /tmp if the basename were used as given.
+_esc = "../../../../tmp/immunoforge-should-not-exist.tar.gz"
+_r = _upload(_esc).get_json()
+assert _r["ok"], _r
+assert not os.path.exists("/tmp/immunoforge-should-not-exist.tar.gz"), "an upload escaped its directory"
+_root = os.path.join(config.run_dir("uploads"), "archives")
+_landed = glob.glob(os.path.join(_root, "*", "*.tar.gz"))
+assert _landed and all(os.path.realpath(f).startswith(os.path.realpath(_root)) for f in _landed), _landed
+# and the name itself survives, because the installer reads it to tell a program archive
+# from its data archive
+assert any(os.path.basename(f) == "immunoforge-should-not-exist.tar.gz" for f in _landed), _landed
+
+_t0 = time.time()
+while server.selfupdate.repair_status().get("running") and time.time() - _t0 < 120:
+    time.sleep(0.5)
+
+# a real one: the installer must run, and must run only netmhcpan
+os.environ["ENGINE_MODELS_DIR"] = os.path.join(TMP, "up-models"); os.makedirs(os.environ["ENGINE_MODELS_DIR"], exist_ok=True)
+_r = _upload().get_json()
+assert _r["ok"] and _r["name"] == "netMHCpan-4.2dstatic.Linux.tar.gz", _r
+_t0 = time.time()
+while server.selfupdate.repair_status().get("running") and time.time() - _t0 < 240:
+    time.sleep(0.5)
+_st = server.selfupdate.repair_status()
+_log = "\n".join(_st.get("log") or [])
+assert _st.get("ok"), f"the upload did not install\n{_log}"
+assert "installing only what these archives are for: netmhcpan" in _log, _log
+assert "single-executable" in _log, f"the dstatic build was not recognised\n{_log}"
+# one upload must not start a whole install as a side effect
+for _other in ("BigMHC", "MHCflurry", "ImmuScope", "TLimmuno2"):
+    assert f"==> {_other}" not in _log, f"{_other} ran off the back of one upload\n{_log}"
+assert discover.find_netmhcpan(os.environ["ENGINE_MODELS_DIR"]), f"nothing was installed\n{_log}"
+
+print("archive upload ok: refusals, the name cannot choose a path, and only that step runs")
+
+# ---- ElliPro and DiscoTope have Settings cards ------------------------------------
+# Both were wired into the B arm's structure sub-arm and tested long before they had a
+# card here, so the one page that says what is installed was the only place they did not
+# appear: the arm would quietly run without them and nothing said why.
+_models = auto.get("/api/config").get_json()["models"]
+for _n in ("ellipro", "discotope"):
+    assert _n in _models, f"{_n} has no Settings card: {_models}"
+    _c = auto.post(f"/api/health/{_n}").get_json()["checks"]
+    assert _c, _n
+    _d = " ".join((x.get("detail") or "") for x in _c)
+    assert _d.strip(), f"{_n}'s card says nothing about what is missing"
+# whichever way round the machine running these tests is: a card that is red has to say
+# what to set, and a card that is green has to say where it found it
+for _n, _var in (("ellipro", "IMMUNOFORGE_ELLIPRO_JAR"), ("discotope", "DISCOTOPE3_DIR")):
+    _first = auto.post(f"/api/health/{_n}").get_json()["checks"][0]
+    _d = _first.get("detail") or ""
+    if _first["ok"]:
+        assert os.path.exists(_d.split("  ")[0].strip()), f"{_n} is green but names no path: {_d}"
+    else:
+        assert _var in _d, f"the {_n} card does not say to set ${_var}: {_d}"
+
+print("structure sub-arm ok: ElliPro and DiscoTope have cards that say what is missing")
+
 print("all tests passed")

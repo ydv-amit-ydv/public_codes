@@ -31,7 +31,7 @@
 #
 # Usage:
 #   bash install_tools.sh [--dir DIR] [--iedb] [--only NAME,NAME] [--venv] [--dry-run]
-#                         [--archive FILE] [--from DIR]
+#                         [--archive FILE] [--from DIR] [--archives-only]
 #
 #   --dir DIR      where the tool folders go (default ~/local_engines)
 #   --iedb         also download the two IEDB bundles (large)
@@ -43,6 +43,9 @@
 #                  write --archive KIND=FILE with KIND one of
 #                  netmhcpan, netmhcpan-data, netmhciipan, netmhciipan-data,
 #                  pwmdef, iedb1, iedb2, bepipred.
+#   --archives-only  do only the steps the --archive files are for, nothing else. This is
+#                  what the Settings page uses when you hand it a tarball: one upload must
+#                  not start a full install as a side effect.
 #   --from DIR     take every archive this script recognises out of DIR (your Downloads
 #                  folder, say) and install each one. Nothing else in DIR is touched.
 #   --venv         use python3 -m venv instead of conda
@@ -53,6 +56,7 @@ set -u -o pipefail
 DIR="$HOME/local_engines"
 WANT_IEDB=0
 ONLY=""
+ARCHIVES_ONLY=0
 DRY=0
 ARCHIVES=()
 FROM=""
@@ -65,6 +69,7 @@ while [ $# -gt 0 ]; do
     --dir)     DIR="${2:?--dir needs a path}"; shift 2 ;;
     --iedb)    WANT_IEDB=1; shift ;;
     --only)    ONLY="${2:?--only needs a list}"; shift 2 ;;
+    --archives-only) ARCHIVES_ONLY=1; shift ;;
     --archive) ARCHIVES+=("${2:?--archive needs a file}"); shift 2 ;;
     --from)    FROM="${2:?--from needs a directory}"; shift 2 ;;
     --venv)    FORCE_VENV=1; shift ;;
@@ -1130,6 +1135,29 @@ need curl curl || exit 1
 run "mkdir -p '$DIR'" || exit 1
 
 ar_collect
+
+# --archives-only: do the steps these archives are for, and nothing else. The web page's
+# upload button uses this - it hands over one file and must not kick off a full install as
+# a side effect. Derived here rather than by the caller, because ar_kind is what decides
+# what a file is and there should be one copy of those rules.
+if [ "$ARCHIVES_ONLY" = 1 ]; then
+  only=""
+  add_only() { case ",$only," in *",$1,"*) ;; *) only="${only:+$only,}$1" ;; esac; }
+  [ -n "$AR_NETMHCPAN" ]        && add_only netmhcpan
+  [ -n "$AR_NETMHCPAN_DATA" ]   && add_only netmhcpan
+  [ -n "$AR_NETMHCIIPAN" ]      && add_only netmhciipan
+  [ -n "$AR_NETMHCIIPAN_DATA" ] && add_only netmhciipan
+  [ -n "$AR_IEDB1" ]            && add_only iedb1
+  [ -n "$AR_IEDB2" ]            && add_only iedb2
+  [ -n "$AR_BEPIPRED" ]         && add_only bepipred
+  [ ${#AR_PWMDEF[@]} -gt 0 ]    && add_only mixmhc2pred
+  if [ -z "$only" ]; then
+    info "--archives-only was given with no archive this script recognises; nothing to do."
+    exit 2
+  fi
+  ONLY="$only"
+  info "installing only what these archives are for: $ONLY"
+fi
 if [ "$AR_BAD" = 1 ]; then
   info ""
   info "Stopping before anything is installed, so a mistyped path does not surface"
