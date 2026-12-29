@@ -186,7 +186,10 @@ FETCH_CONNECT="${FETCH_CONNECT:-25}"
 FETCH_MAX_TIME="${FETCH_MAX_TIME:-3600}"
 
 fetch() {                                      # fetch <url> <output file>
-  if run "curl -fSL --retry 2 --retry-connrefused --connect-timeout $FETCH_CONNECT --max-time $FETCH_MAX_TIME -o '$2' '$1'"; then
+  [ "$DRY" = 1 ] || info "downloading $(basename "$1")"
+  # --progress-bar, not curl's default table: one tidy line per file, and some of these are
+  # 150 MB, so silence would look like a hang.
+  if run "curl -fSL --progress-bar --retry 2 --retry-connrefused --connect-timeout $FETCH_CONNECT --max-time $FETCH_MAX_TIME -o '$2' '$1'"; then
     return 0
   fi
   info "could not download $1"
@@ -488,8 +491,111 @@ do_prime() {
   return 0
 }
 
+# ---------------------------------------------------------------- MixMHC2pred's definitions
+#
+# The program is on GitHub; its per-allele PWM definitions are not, and that download is the
+# one that has actually failed in the field (mixmhc2pred.unil.ch never answered, for a
+# quarter of an hour per file). So it is tried in order, and what it tried is recorded.
+#
+# THE THING TO KNOW BEFORE ADDING A SOURCE HERE. These files are version-matched to the
+# model. MixMHC2pred tracked them in git until v2.0.2 removed them, so
+#
+#     git checkout v2.0.RC -- PWMdef
+#
+# hands you 6,889 of them in one command, for every species, with no download at all. They
+# are the 2.0 PWMs. The engine installs the retrained 2.1 model, the file names are
+# identical (`PWMdef/DRB1_01_01.txt`), the format is identical, and MixMHC2pred accepts them
+# without a word. Every %Rank would then be computed from one version's PWMs under another
+# version's model, and nothing downstream could see it. That is a wrong answer dressed as a
+# right one, so it is deliberately not a fallback. The same goes for mixing two sources in
+# one PWMdef/ folder: whichever source fills it, fills all of it.
+#
+# mixmhc2pred.gfellerlab.org is the host the project's own README and NEWS.md name. Today it
+# redirects to mixmhc2pred.unil.ch, so the two are one machine and trying both buys little --
+# but it is the documented name, so it is the one that will follow the server if it moves,
+# and the installer should not be the only thing still pointing at the old address.
+# Both are overridable, so a lab with its own copy of the definitions can point the
+# installer at it without editing anything: PWM_BASE is a space-separated list of base URLs,
+# each expected to serve /data/PWMdef/PWMdef_<species>.zip, and they are tried in order.
+PWM_BASE="${PWM_BASE:-https://mixmhc2pred.gfellerlab.org https://mixmhc2pred.unil.ch}"
+PWM_API="${PWM_API:-https://api.github.com/repos/GfellerLab/MixMHC2pred/releases/latest}"
+
+pwm_count() {                                  # pwm_count <PWMdef dir>
+  ls "$1"/*.txt 2>/dev/null | wc -l | tr -d ' \t' 
+}
+
+pwm_stamp() {                                  # pwm_stamp <PWMdef dir> <where it came from>
+  [ "$DRY" = 1 ] && return 0
+  printf '%s\n%s\n' "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$1/.source" 2>/dev/null
+  return 0
+}
+
+# All of one source, or none of it. Human is what the engine needs; the other species are a
+# bonus, so a missing Mouse zip is a note rather than a reason to go to the next host and
+# end up with two versions side by side.
+pwm_fetch_from() {                             # pwm_fetch_from <clone> <base url>
+  local m="$1" host="$2" sp
+  for sp in Human Mouse; do
+    if fetch "$host/data/PWMdef/PWMdef_$sp.zip" "$m/PWMdef_$sp.zip"; then
+      run "unzip -ojq '$m/PWMdef_$sp.zip' -d '$m/PWMdef'" || return 1
+      run "rm -f '$m/PWMdef_$sp.zip'"
+    elif [ "$sp" = Human ]; then
+      return 1                                 # the one that matters: try the next source
+    else
+      info "the Mouse definitions did not come; human alleles are unaffected"
+    fi
+  done
+  [ "$DRY" = 1 ] || [ "$(pwm_count "$m/PWMdef")" -gt 0 ] || return 1
+  pwm_stamp "$m/PWMdef" "$host"
+  return 0
+}
+
+# The project's own GitHub releases: the only copy of these files that is not on the Gfeller
+# server, and so the only thing here that is really a mirror. Its README says the release zip
+# carries the human definitions; the other species are on the website only.
+#
+# The asset is not named. Release asset names have changed between versions and a guessed
+# name 404s, so the API is asked what the latest release actually carries. Unverified from
+# the machine this was written on (no API access there), which is why every step of it is
+# checked and a failure just falls through to the --archive message.
+pwm_from_release() {                           # pwm_from_release <clone>
+  local m="$1" urls u z n before
+  if [ "$DRY" = 1 ]; then
+    info "\$ curl $PWM_API   (mirror of last resort)"
+    return 1
+  fi
+  info "trying the project's GitHub releases instead"
+  urls="$(curl -fsSL --connect-timeout "$FETCH_CONNECT" --max-time 120 \
+            -H 'Accept: application/vnd.github+json' "$PWM_API" 2>/dev/null \
+          | grep -o '"browser_download_url"[^,}]*' \
+          | grep -o 'https\{0,1\}://[^"]*\.zip')"
+  if [ -z "$urls" ]; then
+    info "  the latest release lists no zip to download"
+    return 1
+  fi
+  z="$m/.release.zip"
+  for u in $urls; do
+    info "  $(basename "$u")"
+    fetch "$u" "$z" || continue
+    if ! ar_safe "$z"; then rm -f "$z"; continue; fi
+    before="$(pwm_count "$m/PWMdef")"
+    # -j junks the paths, so the definitions land directly in PWMdef/ wherever the zip
+    # keeps them; anything that is not a definition is simply not matched.
+    unzip -ojq "$z" '*PWMdef*/*.txt' -d "$m/PWMdef" 2>/dev/null \
+      || unzip -ojq "$z" '*/PWMdef/*' -d "$m/PWMdef" 2>/dev/null || true
+    rm -f "$z"
+    n="$(pwm_count "$m/PWMdef")"
+    if [ "$n" -gt "$before" ]; then
+      pwm_stamp "$m/PWMdef" "GitHub release: $(basename "$u")"
+      return 0
+    fi
+    info "  no allele definitions in it"
+  done
+  return 1
+}
+
 do_mixmhc2pred() {
-  local m="$DIR/gfeller/MixMHC2pred" sp
+  local m="$DIR/gfeller/MixMHC2pred" sp host src=""
   clone https://github.com/GfellerLab/MixMHC2pred.git "$m" || return 1
   # The engine needs the definition .txt files DIRECTLY in PWMdef/. The zip holds them in a
   # PWMdef_Human/ folder, so unzip must junk paths (-j); an install made before that fix has
@@ -501,36 +607,54 @@ do_mixmhc2pred() {
       find "$m/PWMdef" -mindepth 1 -type d -empty -delete 2>/dev/null
     fi
   fi
+  # Already filled: left exactly as it is. Topping it up from a second source is the version
+  # mix described above, and an install from before this script recorded its source is no
+  # reason to go and fetch another one.
   if [ "$DRY" != 1 ] && ls "$m"/PWMdef/*.txt >/dev/null 2>&1; then
-    info "PWMdef already present ($(ls "$m"/PWMdef/*.txt | wc -l) allele files)"; return 0
+    [ -s "$m/PWMdef/.source" ] && src=", from $(head -1 "$m/PWMdef/.source")"
+    info "PWMdef already present ($(pwm_count "$m/PWMdef") allele files$src)"
+    return 0
   fi
   need unzip unzip || return 1
   # the repository ships the program but not the allele definitions
   run "mkdir -p '$m/PWMdef'" || return 1
-  # Unpacked straight from the zips you downloaded, when you passed any: the Unil host is
-  # the one that has actually been unreachable, and these two files are the whole reason
-  # this step ever fails.
+
+  # 1. the zips you downloaded yourself, if you passed any
   if [ ${#AR_PWMDEF[@]} -gt 0 ]; then
     for sp in "${AR_PWMDEF[@]}"; do
       info "unpacking $(basename "$sp")"
       run "unzip -ojq '$sp' -d '$m/PWMdef'" || return 1
     done
-    if [ "$DRY" != 1 ] && ls "$m"/PWMdef/*.txt >/dev/null 2>&1; then
-      info "PWMdef: $(ls "$m"/PWMdef/*.txt | wc -l) allele files, nothing downloaded"
+    if [ "$DRY" = 1 ] || [ "$(pwm_count "$m/PWMdef")" -gt 0 ]; then
+      [ "$DRY" = 1 ] || info "PWMdef: $(pwm_count "$m/PWMdef") allele files, nothing downloaded"
+      pwm_stamp "$m/PWMdef" "$(basename "${AR_PWMDEF[0]}") (--archive)"
       return 0
     fi
-    info "those zips left no .txt file in PWMdef/; falling back to the download"
+    info "those zips left no .txt file in PWMdef/; trying the download"
   fi
-  for sp in Human Mouse; do
-    fetch "https://mixmhc2pred.unil.ch/data/PWMdef/PWMdef_$sp.zip" "$m/PWMdef_$sp.zip" || {
-      info "  Both files are small and the engine needs only the Human one to score"
-      info "  human alleles: PWMdef_Human.zip, then --archive it."
-      return 1
+
+  # 2. the Gfeller server, under both of its names
+  for host in $PWM_BASE; do
+    pwm_fetch_from "$m" "$host" && {
+      info "PWMdef: $(pwm_count "$m/PWMdef") allele files from $host"
+      return 0
     }
-    run "unzip -ojq '$m/PWMdef_$sp.zip' -d '$m/PWMdef'" || return 1
-    run "rm -f '$m/PWMdef_$sp.zip'"
+    info "no definitions from $host"
   done
-  return 0
+
+  # 3. the one real mirror
+  pwm_from_release "$m" && {
+    info "PWMdef: $(pwm_count "$m/PWMdef") allele files from the GitHub release"
+    info "  (human alleles; the other species are on the Gfeller server only)"
+    return 0
+  }
+
+  info "none of the sources answered. The files are small and only PWMdef_Human.zip is"
+  info "needed to score human alleles. Fetch it on any machine that can reach"
+  info "  https://mixmhc2pred.gfellerlab.org/PWMdef"
+  info "and install it from disk:"
+  info "    bash install_tools.sh --archive /path/to/PWMdef_Human.zip"
+  return 1
 }
 
 do_bigmhc() {

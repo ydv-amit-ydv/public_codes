@@ -306,7 +306,7 @@ folder that the script recognises, leaving the rest of the folder alone.
 | `netMHCpan-4.2*.Linux.tar.gz` | the class I program (§6.1) |
 | `netMHCIIpan-4.3*.Linux.tar.gz` | a DTU class II standalone, if you have one — the engine normally gets NetMHCIIpan from the IEDB bundle instead (§6.3) |
 | `data.tar.gz` | whichever of those two it belongs to |
-| `PWMdef_Human.zip`, `PWMdef_Mouse.zip` | MixMHC2pred's allele definitions (§5.3) |
+| `PWMdef_Human.zip`, `PWMdef_Mouse.zip` | MixMHC2pred's allele definitions (§5.3 — read the note there on mixing versions) |
 | `IEDB_NG_TC1-*.tar.gz` | the IEDB class I bundle (§6.2) |
 | `IEDB_NG_TC2-*.tar.gz` | the IEDB class II bundle (§6.3) |
 | `BepiPred-3.0*.zip` | the B-cell sequence predictor (§9a) |
@@ -344,14 +344,32 @@ is why `g++` is in §2.2.
 ### 5.3 MixMHC2pred 2.1 — class II presentation
 
 The repository ships the program but **not** the allele definitions, which are a separate
-download:
+download — and the one download in this whole page that has actually failed in the field.
+The installer tries three sources in order and records which one it used:
+
+1. `https://mixmhc2pred.gfellerlab.org` — the host the project's own README and `NEWS.md`
+   name. Today it redirects to the one below, so the two are the same machine; it is listed
+   first because it is the documented name and the one that will follow the server if it
+   ever moves.
+2. `https://mixmhc2pred.unil.ch` — where that redirect currently lands.
+3. **The project's own GitHub release**, which is the only copy of these files that is not
+   on the Gfeller server, and so the only one that is really a mirror. Its zip carries the
+   **human** alleles; the other species are on the website only. The asset is not named in
+   the script — release asset names have changed between versions — so the GitHub API is
+   asked what the latest release actually carries.
+
+Then `--archive`, as a last resort (§5.0). Point it somewhere else entirely with
+`PWM_BASE="https://my-lab-mirror/copy https://mixmhc2pred.unil.ch"`, a space-separated list
+of base URLs each serving `/data/PWMdef/PWMdef_<species>.zip`.
+
+By hand:
 
 ```bash
 cd ~/local_engines/gfeller
 git clone --depth 1 https://github.com/GfellerLab/MixMHC2pred.git && cd MixMHC2pred
 mkdir -p PWMdef
 for sp in Human Mouse; do
-  curl -LO https://mixmhc2pred.unil.ch/data/PWMdef/PWMdef_$sp.zip
+  curl -LO https://mixmhc2pred.gfellerlab.org/data/PWMdef/PWMdef_$sp.zip
   unzip -oj PWMdef_$sp.zip -d PWMdef && rm PWMdef_$sp.zip   # -j matters: the zip holds a
 done                                                       # PWMdef_Human/ folder, and the
                                                            # engine wants the .txt files flat
@@ -359,6 +377,34 @@ done                                                       # PWMdef_Human/ folde
 
 Without `PWMdef/` the engine reports MixMHC2pred as not ready and names this URL, and a run
 that selects it is refused with that reason instead of failing silently.
+
+#### One source fills that folder, and it is never topped up
+
+**This is the part to read before adding a source of your own.** These definition files are
+version-matched to the model. MixMHC2pred tracked them in git until v2.0.2 removed them, so
+
+```bash
+git checkout v2.0.RC -- PWMdef      # 6,889 files, every species, no download — do not
+```
+
+looks like a free offline mirror. It is not. Those are the **2.0** PWMs; the engine installs
+the retrained **2.1** model. The file names are identical (`PWMdef/DRB1_01_01.txt`), the
+format is identical, and MixMHC2pred loads them without a word of complaint. Every `%Rank`
+would then come from one version's PWMs under another version's model, and nothing
+downstream — not the engine, not the consensus, not you — could tell. It is a wrong answer
+wearing the clothes of a right one, which is why the installer will not use it and
+`test_install.py` fails if someone adds it later.
+
+The same reasoning applies to mixing sources: a `PWMdef/` folder that already holds
+definitions is **left exactly as it is**, even when a newer source is reachable, because a
+half-replaced folder scores some alleles against one version and some against another.
+`PWMdef/.source` records where the files came from and when, and the installer prints it.
+To change source, delete the folder and run again:
+
+```bash
+rm -rf ~/local_engines/gfeller/MixMHC2pred/PWMdef
+bash install_tools.sh --only mixmhc2pred
+```
 
 ### 5.4 BigMHC — class I eluted ligand and immunogenicity
 
@@ -699,8 +745,9 @@ curl: (28) Connection timed out after 300383 milliseconds
 ```
 
 The host is not answering from your network. Downloads give up after 25 seconds now rather
-than curl's own five minutes, and name the file to fetch by hand. Get it anywhere that can
-reach the host and install it from disk — §5.0:
+than curl's own five minutes, and name the file to fetch by hand. For the PWMdef files
+specifically, two more sources are tried first (§5.3). If all of them are unreachable, get
+the file anywhere that can and install it from disk — §5.0:
 
 ```bash
 bash install_tools.sh --archive ~/Downloads/PWMdef_Human.zip

@@ -248,9 +248,20 @@ def health_mixmhc2pred(deep):
     if not checks[0]["ok"]:
         return checks
     pwm = os.path.join(home, "PWMdef")
-    have = os.path.isdir(pwm) and any(f.endswith(".txt") for f in os.listdir(pwm))
+    defs = [f for f in os.listdir(pwm) if f.endswith(".txt")] if os.path.isdir(pwm) else []
+    have = bool(defs)
+    # Where they came from, when the installer recorded it. These files are version-matched
+    # to the model and a mixed folder is accepted in silence (INSTALL.md 5.3), so the source
+    # belongs on the card next to the count rather than only in a log nobody keeps.
+    src = ""
+    try:
+        with open(os.path.join(pwm, ".source")) as f:
+            src = f.readline().strip()
+    except OSError:
+        pass
     checks.append(_check("allele definitions (PWMdef)", have,
-                         "ok" if have else mx2.HINT))
+                         (f"{len(defs)} alleles" + (f", from {src}" if src else "")) if have
+                         else mx2.HINT))
     if deep and have:
         try:
             import pandas as _pd

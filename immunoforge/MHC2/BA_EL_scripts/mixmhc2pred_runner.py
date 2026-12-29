@@ -18,8 +18,12 @@ from common.jobs import run_cmd                              # noqa: E402
 
 CHUNK = 100_000
 ToolError = gfeller.ToolError
-HINT = ("Download PWMdef_Human.zip and PWMdef_Mouse.zip from https://mixmhc2pred.unil.ch/PWMdef (the 'PWM definition "
-        "files' table) and unzip them into the PWMdef folder inside the MixMHC2pred folder.")
+HINT = ("Install them with `bash install_tools.sh --only mixmhc2pred`, which tries the Gfeller server under both "
+        "of its names and then the project's own GitHub release. If none of those is reachable from here, download "
+        "PWMdef_Human.zip (and PWMdef_Mouse.zip if you need other species) from "
+        "https://mixmhc2pred.gfellerlab.org/PWMdef -- the 'PWM definition files' table -- and hand it over with "
+        "`bash install_tools.sh --archive /path/to/PWMdef_Human.zip`, or unzip it yourself into the PWMdef folder "
+        "inside the MixMHC2pred folder (flat: the .txt files directly in PWMdef/).")
 
 
 def settings():

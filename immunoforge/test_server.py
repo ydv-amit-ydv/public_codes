@@ -770,9 +770,20 @@ rows = {(r["Peptide"], r["Allele"]): r for r in c.get(f"/api/jobs/{d['id']}/resu
 assert rows[("PKYVKQNTLKLATGM", "HLA-DRB1*01:01")]["Pass_All"] and d["summary"]["pairs_passed"] == 4, d["summary"]   # 4 supported alleles at rank 0.5
 _sh.move(f"{MIX2}/PWMdef", f"{MIX2}/PWMdef_off")
 h = c.post("/api/health/mixmhc2pred").get_json()
-assert not h["ok"] and "mixmhc2pred.unil.ch/PWMdef" in h["checks"][1]["detail"], h
+# The card has to name a way out, not just the fact. Both of them: the one command that
+# tries every source, and the host to fetch from by hand when none of them is reachable.
+_pwm_hint = h["checks"][1]["detail"]
+assert not h["ok"] and "install_tools.sh --only mixmhc2pred" in _pwm_hint \
+    and "--archive" in _pwm_hint and "mixmhc2pred.gfellerlab.org/PWMdef" in _pwm_hint, h
 r = c.post("/api/pipeline/run", json={**ii, "models": {"mixmhc2pred": True}}); assert r.status_code == 400 and "PWMdef" in r.get_json()["error"], r.get_json()
 _sh.move(f"{MIX2}/PWMdef_off", f"{MIX2}/PWMdef")
+# and once they are back, the card counts them and names the source the installer recorded,
+# because these files are version-matched to the model and a mixed folder is silent
+with open(f"{MIX2}/PWMdef/.source", "w") as _f: _f.write("https://mixmhc2pred.gfellerlab.org\n2026-01-01T00:00:00Z\n")
+_d = c.post("/api/health/mixmhc2pred").get_json()["checks"][1]
+assert _d["ok"] and "allele" in _d["detail"] and "gfellerlab.org" in _d["detail"], _d
+os.remove(f"{MIX2}/PWMdef/.source")
+assert "from " not in c.post("/api/health/mixmhc2pred").get_json()["checks"][1]["detail"]
 # class I and class II requests do not interfere
 assert c.post("/api/pipeline/preview", json={**params, "mhc_class": 1}).status_code == 200
 

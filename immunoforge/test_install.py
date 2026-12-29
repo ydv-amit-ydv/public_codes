@@ -2,8 +2,9 @@
 
 The installer is the one part of the engine that a user meets before anything
 else works, and the one part no other test touches. What is checked here is the
-`--archive` path: the licence-gated DTU programs, and every open download for a
-host that a particular network cannot reach.
+`--archive` path, and the order the MixMHC2pred definitions are looked for in:
+the licence-gated DTU programs, and every open download for a host that a
+particular network cannot reach.
 
 Nothing is downloaded and nothing real is installed. The archives are fakes
 shaped like the real ones -- the shape is the whole point, because every bug
@@ -11,13 +12,17 @@ this path can have is a shape bug: the data archive unpacked one level too
 high, the program shipped under its version name, the execute bit lost on a
 copy off a Windows drive, a macOS build requested by mistake.
 """
+import functools
+import http.server
 import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,11 +42,13 @@ def ck(cond, msg):
     checks += 1
 
 
-def run(*args, dirname="models", expect=None):
+def run(*args, dirname="models", expect=None, env=None):
     """Run the installer against a fresh (or named) models directory."""
     models = os.path.join(T, dirname)
     os.makedirs(models, exist_ok=True)
-    r = subprocess.run(["bash", SH, "--dir", models, *args],
+    e = dict(os.environ)
+    e.update(env or {})
+    r = subprocess.run(["bash", SH, "--dir", models, *args], env=e,
                        capture_output=True, text=True, cwd=HERE, timeout=600)
     if expect is not None:
         assert r.returncode == expect, f"exit {r.returncode} (wanted {expect})\n{r.stdout}\n{r.stderr}"
@@ -264,5 +271,150 @@ ck("tar -xzf" in out, "a dry run did not say what it would unpack")
 ck(not os.path.isdir(os.path.join(models, "netmhc")), "a dry run unpacked something")
 
 print("dry run ok: says what it would do, changes nothing")
+
+# ------------------------------------------------------------------ 8. where the
+#                                                     MixMHC2pred definitions come from
+#
+# The program is on GitHub; its per-allele PWM definitions are not, and that is the
+# download that failed in the field. It is now tried in order -- the two names of the
+# Gfeller server, then the project's own GitHub release -- and a local server stands in
+# for all of them here so the whole chain actually runs.
+#
+# The definitions are version-matched to the model, and that is the danger: 2.0 and 2.1
+# use the same file names and the same format, so a folder holding some of each is
+# accepted in silence and scores some alleles against the wrong model. Whichever source
+# fills PWMdef/ therefore fills all of it, and which one it was is recorded.
+
+SRV = os.path.join(T, "srv")
+os.makedirs(os.path.join(SRV, "data", "PWMdef"))
+os.makedirs(os.path.join(SRV, "rel"))
+
+HUMAN = ["DRB1_01_01", "DRB1_03_01", "DRB1_15_01", "DPA1_02_01__DPB1_01_01"]
+MOUSE = ["H2_IAb", "H2_IAd"]
+
+
+def defn(allele):
+    return f"Allele\t{allele}\nType\tStandard\nn_specificities\t1\n"
+
+
+# shaped like the real ones: the definitions sit one folder deep inside the zip
+for species, alleles in (("Human", HUMAN), ("Mouse", MOUSE)):
+    with zipfile.ZipFile(os.path.join(SRV, "data", "PWMdef", f"PWMdef_{species}.zip"), "w") as z:
+        for a in alleles:
+            z.writestr(f"PWMdef_{species}/{a}.txt", defn(a))
+
+# shaped like a release asset: the whole program tree, definitions inside it, and a .txt
+# at the top that is NOT a definition and must not be collected
+with zipfile.ZipFile(os.path.join(SRV, "rel", "MixMHC2pred-2.1.zip"), "w") as z:
+    for a in HUMAN:
+        z.writestr(f"MixMHC2pred-2.1/PWMdef/{a}.txt", defn(a))
+    z.writestr("MixMHC2pred-2.1/README.txt", "not a definition\n")
+    z.writestr("MixMHC2pred-2.1/test/testData.txt", "peptides\n")
+
+# a release that carries a zip with no definitions in it at all
+with zipfile.ZipFile(os.path.join(SRV, "rel", "docs.zip"), "w") as z:
+    z.writestr("docs/manual.txt", "x\n")
+
+httpd = http.server.ThreadingHTTPServer(
+    ("127.0.0.1", 0),
+    functools.partial(http.server.SimpleHTTPRequestHandler, directory=SRV))
+httpd.timeout = 30
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+BASE = "http://127.0.0.1:%d" % httpd.server_address[1]
+DEAD = "http://127.0.0.1:1 http://127.0.0.1:2"      # nothing listens on either
+
+
+def api(*assets):
+    """Write a releases/latest body naming these files under rel/."""
+    body = {"tag_name": "v2.1.test",
+            "assets": [{"name": a, "browser_download_url": f"{BASE}/rel/{a}"} for a in assets]}
+    with io.open(os.path.join(SRV, "api.json"), "w", encoding="utf-8") as f:
+        json.dump(body, f)
+    return f"{BASE}/api.json"
+
+
+def clone_at(name):
+    """A models dir with the MixMHC2pred clone already in it, so no network is needed."""
+    d = os.path.join(T, name, "gfeller", "MixMHC2pred", ".git")
+    shutil.rmtree(os.path.join(T, name), ignore_errors=True)
+    os.makedirs(d)
+    return os.path.join(T, name, "gfeller", "MixMHC2pred", "PWMdef")
+
+
+def source_of(pwmdef):
+    f = os.path.join(pwmdef, ".source")
+    return io.open(f, encoding="utf-8").read().splitlines()[0] if os.path.isfile(f) else ""
+
+
+def defs_in(pwmdef):
+    return sorted(n[:-4] for n in os.listdir(pwmdef) if n.endswith(".txt"))
+
+
+# (a) the first source answers
+pwm = clone_at("pwm_a")
+out, _ = run("--only", "mixmhc2pred", dirname="pwm_a", expect=0,
+             env={"PWM_BASE": BASE})
+ck(defs_in(pwm) == sorted(HUMAN + MOUSE), f"{defs_in(pwm)}\n{out}")
+ck(source_of(pwm) == BASE, f"source recorded as {source_of(pwm)!r}")
+
+# (b) the first is unreachable, the second answers -- and the 25-second cap is what makes
+#     this bearable at all: curl's own default would be five minutes per try, three times.
+pwm = clone_at("pwm_b")
+out, _ = run("--only", "mixmhc2pred", dirname="pwm_b", expect=0,
+             env={"PWM_BASE": "http://127.0.0.1:1 " + BASE, "FETCH_CONNECT": "2"})
+ck(defs_in(pwm) == sorted(HUMAN + MOUSE), f"{defs_in(pwm)}\n{out}")
+ck(source_of(pwm) == BASE, f"source recorded as {source_of(pwm)!r}")
+ck("no definitions from http://127.0.0.1:1" in out, out)
+
+# (c) the Gfeller server is gone entirely, so the project's own release is used. It carries
+#     the human alleles only, and nothing in it that is not a definition.
+pwm = clone_at("pwm_c")
+out, _ = run("--only", "mixmhc2pred", dirname="pwm_c", expect=0,
+             env={"PWM_BASE": DEAD, "PWM_API": api("MixMHC2pred-2.1.zip"), "FETCH_CONNECT": "2"})
+ck(defs_in(pwm) == sorted(HUMAN), f"{defs_in(pwm)}\n{out}")
+ck("README" not in " ".join(defs_in(pwm)), "it collected a .txt that is not a definition")
+ck("testData" not in " ".join(defs_in(pwm)), "it collected the test input")
+ck(source_of(pwm) == "GitHub release: MixMHC2pred-2.1.zip", repr(source_of(pwm)))
+ck("the other species are on the Gfeller server only" in out,
+   "it did not say the release covers human alleles only")
+
+# (d) every source fails: say so, and say which single small file fixes it
+pwm = clone_at("pwm_d")
+out, _ = run("--only", "mixmhc2pred", dirname="pwm_d", expect=1,
+             env={"PWM_BASE": DEAD, "PWM_API": api("docs.zip"), "FETCH_CONNECT": "2"})
+ck(defs_in(pwm) == [], "something was installed from a release with no definitions in it")
+ck("no allele definitions in it" in out, out)
+ck("PWMdef_Human.zip" in out and "--archive" in out,
+   "the way out was not named")
+
+# (e) a folder that is already filled is left alone, whatever is reachable. This is the
+#     version guard: topping up from a second source is what must never happen.
+pwm = clone_at("pwm_e")
+run("--only", "mixmhc2pred", dirname="pwm_e", expect=0, env={"PWM_BASE": BASE})
+before = defs_in(pwm)
+out, _ = run("--only", "mixmhc2pred", dirname="pwm_e", expect=0,
+             env={"PWM_BASE": DEAD, "PWM_API": api("MixMHC2pred-2.1.zip")})
+ck(defs_in(pwm) == before, "a second run changed the definitions")
+ck("already present" in out and BASE in out,
+   f"a second run did not name the source it already had\n{out}")
+
+print(f"PWMdef sources ok: {len(HUMAN + MOUSE)} definitions, host chain, release mirror, "
+      "one source per folder")
+
+# (f) A guard rail, not a behaviour test. MixMHC2pred tracked these definitions in git
+#     until v2.0.2 removed them, so `git checkout v2.0.RC -- PWMdef` yields 6,889 of them
+#     in one command with no download at all. They are the 2.0 PWMs, the names and format
+#     are identical to 2.1's, and MixMHC2pred takes them without complaint -- every %Rank
+#     then comes from one version's PWMs under another version's model, invisibly. It is
+#     exactly the kind of shortcut a later reader would add in good faith.
+sh = io.open(SH, encoding="utf-8").read()
+ck("v2.0.RC" in sh, "the note explaining why the git-tracked definitions are not used is gone")
+# comments stripped: the note itself spells the command out, which is the point of it
+code = "\n".join(l for l in sh.splitlines() if not l.lstrip().startswith("#"))
+ck("git checkout" not in code and "git show" not in code,
+   "something now takes the definitions out of git history: they are the 2.0 PWMs, and "
+   "the installed model is 2.1 -- see the note above PWM_BASE in install_tools.sh")
+
+print("version guard ok: the 2.0 definitions tracked in git are deliberately not a fallback")
 
 print(f"install tests passed ({checks} checks)")

@@ -746,8 +746,9 @@ chaining, filters, per-peptide summary), with its own alleles, models and filter
 cd ~/local_engines/gfeller
 git clone --depth 1 https://github.com/GfellerLab/MixMHC2pred.git && cd MixMHC2pred
 mkdir -p PWMdef && for sp in Human Mouse; do
-  curl -LO https://mixmhc2pred.unil.ch/data/PWMdef/PWMdef_$sp.zip && unzip -oj PWMdef_$sp.zip -d PWMdef
-done                                           # the git repository has the program but not the allele definitions
+  curl -LO https://mixmhc2pred.gfellerlab.org/data/PWMdef/PWMdef_$sp.zip && unzip -oj PWMdef_$sp.zip -d PWMdef
+done        # the git repository has the program but not the allele definitions, and they are
+            # version-matched to the model: do not mix two sources in PWMdef/ (INSTALL.md 5.3)
 
 # IEDB T Cell Class II standalone: NetMHCIIpan and CD4episcore (1.6 GB; free for academic and non-profit use)
 sudo apt install -y tcsh gawk perl r-base-core    # R and perl are needed by CD4episcore's NN-align
