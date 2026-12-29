@@ -46,6 +46,9 @@
 #   --archives-only  do only the steps the --archive files are for, nothing else. This is
 #                  what the Settings page uses when you hand it a tarball: one upload must
 #                  not start a full install as a side effect.
+#   --qemu         wrap NN-align's binaries with qemu even though they start here. Use it
+#                  when CD4episcore returns nothing on every batch: those binaries crash
+#                  on real input on some recent CPUs while starting fine. INSTALL.md 8.1(b).
 #   --from DIR     take every archive this script recognises out of DIR (your Downloads
 #                  folder, say) and install each one. Nothing else in DIR is touched.
 #   --venv         use python3 -m venv instead of conda
@@ -57,6 +60,7 @@ DIR="$HOME/local_engines"
 WANT_IEDB=0
 ONLY=""
 ARCHIVES_ONLY=0
+FORCE_QEMU=0
 DRY=0
 ARCHIVES=()
 FROM=""
@@ -70,6 +74,7 @@ while [ $# -gt 0 ]; do
     --iedb)    WANT_IEDB=1; shift ;;
     --only)    ONLY="${2:?--only needs a list}"; shift 2 ;;
     --archives-only) ARCHIVES_ONLY=1; shift ;;
+    --qemu)    FORCE_QEMU=1; shift ;;
     --archive) ARCHIVES+=("${2:?--archive needs a file}"); shift 2 ;;
     --from)    FROM="${2:?--from needs a directory}"; shift 2 ;;
     --venv)    FORCE_VENV=1; shift ;;
@@ -1057,8 +1062,58 @@ do_iedb2() {
     sed -i 's|R_path = subprocess.check_output("which R", shell=True).rstrip()$|R_path = subprocess.check_output("which R", shell=True).rstrip().decode()|' "$h/src/imscore.py" \
       && info "applied the CD4episcore R-path fix (INSTALL.md 8.1a)"
   fi
+  cd4_score_fix "$h"
   nnalign_fix "$h"
   return 0
+}
+
+# CD4episcore reports a numpy error when NN-align gives it nothing.
+#
+#   src/predictions.py:  df_imm_mapped = pd.merge(df_imm, pep_df, on='peptide', how='right')
+#                        df_imm_mapped['Imm_score'] = round((1 - df_imm_mapped['Score']) * 100, 4)
+#
+# The join is a RIGHT join against every peptide asked for, so when NN-align returns no
+# rows at all the Score column comes out of the merge empty and of dtype object. Python's
+# round() then calls Series.round(), numpy looks for a .rint() method on the objects in it,
+# and the whole run dies with
+#
+#   loop of ufunc does not support argument 0 of type float which has no callable rint method
+#
+# which names neither CD4episcore nor NN-align nor the real problem. Coercing the column
+# first does not make the prediction work - nothing can, if NN-align returned nothing - but
+# it turns a numpy traceback into an empty result, which this engine already reports as
+# "CD4episcore returned nothing", with NN-align's own output beside it.
+cd4_score_fix() {                              # cd4_score_fix <bundle home>
+  local f="$1/src/predictions.py"
+  if [ "$DRY" = 1 ]; then
+    info '$ sed -i ... src/predictions.py ...   (CD4episcore empty-result fix)'
+    return 0
+  fi
+  [ -f "$f" ] || { info "src/predictions.py not found; skipping the CD4episcore score fix"; return 0; }
+  if grep -q "to_numeric(df_imm_mapped\['Score'\]" "$f"; then
+    info "CD4episcore empty-result fix already applied"
+    return 0
+  fi
+  if ! grep -q "df_imm_mapped\['Imm_score'\] = round" "$f"; then
+    info "CD4episcore: the line this fix patches is not in this bundle version; left alone"
+    return 0
+  fi
+  python3 - "$f" <<'PY' && info "applied the CD4episcore empty-result fix"
+import io, re, sys
+p = sys.argv[1]
+s = io.open(p, encoding="utf-8").read()
+pat = re.compile(r"^(\s*)df_imm_mapped\['Imm_score'\] = round", re.M)
+m = pat.search(s)
+if not m:
+    sys.exit(1)
+i = m.group(1)
+s = s[:m.start()] + (
+    f"{i}# empty NN-align result -> object dtype -> numpy rint error; coerce so the\n"
+    f"{i}# engine can report 'CD4episcore returned nothing' instead\n"
+    f"{i}df_imm_mapped['Score'] = pd.to_numeric(df_imm_mapped['Score'], errors='coerce')\n"
+) + s[m.start():]
+io.open(p, "w", encoding="utf-8").write(s)
+PY
 }
 
 # INSTALL.md 8.1(b). NN-align ships statically linked binaries built for kernel 2.6, and on a
@@ -1079,18 +1134,37 @@ nnalign_fix() {
     info "NN-align already running under qemu (8.1b applied)"
     return 0
   fi
-  f="$(find "$dir" -maxdepth 1 -type f -perm -u+x ! -name '*.real' -print -quit 2>/dev/null)"
-  [ -n "$f" ] || { info "no NN-align binary to test"; return 0; }
-  # Run it through an inner shell: when a command dies from a signal the SHELL prints
-  # "Segmentation fault", and only the inner one's stderr can be redirected away.
-  bash -c '"$0" </dev/null >/dev/null 2>&1' "$f" 2>/dev/null
-  rc=$?
-  # 139 = killed by SIGSEGV, 132 = SIGILL. Anything else, including a usage error, means it runs.
-  if [ "$rc" != 139 ] && [ "$rc" != 132 ]; then
-    info "NN-align binaries run on this CPU (exit $rc); no qemu wrapper needed"
+  # Every binary, not the first one found. The first is often a helper that prints usage
+  # and exits 0 on any CPU, and taking that as proof was wrong: a machine whose NN-align
+  # crashed on real input was told "no qemu wrapper needed", and CD4episcore then failed
+  # every batch with a numpy error from deep inside IEDB's code.
+  local crashed="" tested=0
+  for f in "$dir"/*; do
+    [ -f "$f" ] || continue
+    case "$f" in *.real) continue ;; esac
+    file "$f" 2>/dev/null | grep -q ELF || continue
+    tested=$((tested + 1))
+    # Run it through an inner shell: when a command dies from a signal the SHELL prints
+    # "Segmentation fault", and only the inner one's stderr can be redirected away.
+    bash -c '"$0" </dev/null >/dev/null 2>&1' "$f" 2>/dev/null
+    rc=$?
+    # 139 = killed by SIGSEGV, 132 = SIGILL.
+    [ "$rc" = 139 ] || [ "$rc" = 132 ] && crashed="$crashed $(basename "$f")"
+  done
+  [ "$tested" -gt 0 ] || { info "no NN-align binary to test"; return 0; }
+  if [ "$FORCE_QEMU" = 1 ]; then
+    info "wrapping the NN-align binaries under qemu because --qemu was given"
+  elif [ -z "$crashed" ]; then
+    info "NN-align: $tested binaries start on this CPU, so no qemu wrapper is applied."
+    info "  That is not proof they work: they are checked with no input, and the CPUs this"
+    info "  goes wrong on crash only on real data. If CD4episcore then returns nothing for"
+    info "  every batch, this is the cause - INSTALL.md 8.1(b):"
+    info "      sudo apt install -y qemu-user"
+    info "      bash install_tools.sh --only iedb2 --qemu"
     return 0
+  else
+    info "NN-align crashes on this CPU ($crashed ) - that is what makes CD4episcore fail"
   fi
-  info "NN-align crashes on this CPU (exit $rc) - that is what makes CD4episcore fail"
   # qemu-user installs qemu-x86_64; qemu-user-static installs qemu-x86_64-static. Either does.
   local qemu=""
   for q in qemu-x86_64 qemu-x86_64-static; do
@@ -1099,7 +1173,7 @@ nnalign_fix() {
   if [ -z "$qemu" ]; then
     info "  qemu is not installed, so the binaries cannot be wrapped yet. Run:"
     info "      sudo apt install -y qemu-user"
-    info "      bash install_tools.sh --only iedb2"
+    info "      bash install_tools.sh --only iedb2 --qemu"
     info "  (the second command is quick: the bundle is already downloaded)"
     return 0
   fi

@@ -762,6 +762,22 @@ the stub: `BIGMHC_PYTHON=<env python> BIGMHC_HOME=<clone> conda run -n epitope-e
 Two independent causes in IEDB's class II bundle v0.2.3-beta, both seen on a
 Core Ultra 9 / WSL machine. Run these from inside the class II bundle (`~/local_engines/iedb/tc2/`).
 
+**What the error actually means.** It is numpy's, not R's, and it names nothing useful.
+`src/predictions.py` right-joins NN-align's output against every peptide asked for:
+
+```python
+df_imm_mapped = pd.merge(df_imm, pep_df, on='peptide', how='right')
+df_imm_mapped['Imm_score'] = round((1 - df_imm_mapped['Score']) * 100, 4)
+```
+
+When NN-align returns **no rows at all**, that join leaves `Score` empty and of dtype
+`object`; `round()` then calls `Series.round()`, numpy looks for a `.rint()` method on the
+objects in it, and the run dies. So the message always means *NN-align produced nothing* —
+cause (b) below, nearly always. The installer now patches that line to coerce the column, so
+the failure arrives as "CD4episcore returned nothing", which says what to look at. The
+coercion fixes the **message**, never the prediction: if NN-align gives nothing there is
+nothing to score, and you still have to fix (a) or (b).
+
 **(a) The R path is built from bytes**, giving `-R b/usr/bin/R`.
 `install_tools.sh --iedb` applies this one automatically.
 
@@ -772,14 +788,19 @@ grep -n "R_path =" src/imscore.py        # must show exactly one .decode()
 
 Run that `sed` **once only**.
 
-**(b) NN-align's binaries segfault on very new Intel CPUs.** *The installer does this for you
-when qemu is present: it runs one of the binaries, and only if it is killed does it wrap them.
-If qemu is missing it says so. In that case:*
+**(b) NN-align's binaries segfault on very new Intel CPUs.** *The installer checks every
+one of them and wraps them if any is killed. **That check can pass and the binaries still be
+broken**: they are started with no input, and the CPUs this goes wrong on crash only on real
+data. So if CD4episcore returns nothing for every batch and the installer said "no qemu
+wrapper is applied", this is still the cause. Force it:*
 
 ```bash
 sudo apt install -y qemu-user
-bash install_tools.sh --only iedb2      # quick: the bundle is already downloaded
+bash install_tools.sh --only iedb2 --qemu      # quick: the bundle is already downloaded
 ```
+
+*There is one way to be sure before running a whole job - the hand check at the end of this
+entry. `PKYVKQNTLKLATGM` with `DRB1*01:01` must give **96.32**. If it gives nothing, wrap.*
 
 *The rest of this entry is what that does, for a manual install.*
 

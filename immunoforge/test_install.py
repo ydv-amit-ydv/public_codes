@@ -520,4 +520,52 @@ ck(discover.find_env_python(os.path.join(models, "BepiPred-3.0"),
 
 print("conda ToS ok: conda-forge is asked for, and a refusal falls back to a virtualenv")
 
+# ---------------------------------------------------------------------------------------
+# The CD4episcore empty-result patch.
+#
+# IEDB right-join NN-align's output against every peptide asked for, so when NN-align
+# returns nothing the Score column arrives empty and of dtype object, and round() dies
+# inside numpy with a message that names neither CD4episcore nor NN-align. The installer
+# coerces the column first. The line below is IEDB's, copied from
+# ng_tc2-v0.2.3-beta/src/predictions.py.
+CD4 = os.path.join(T, "tc2fix", "src")
+os.makedirs(CD4, exist_ok=True)
+_orig = ("import pandas as pd\n"
+         "def f(df_imm, pep_df):\n"
+         "            df_imm_mapped = pd.merge(df_imm, pep_df, on='peptide', how='right')\n"
+         "            df_imm_mapped['Imm_score'] = round((1 - df_imm_mapped['Score']) * 100, 4)\n"
+         "            return df_imm_mapped\n")
+io.open(os.path.join(CD4, "predictions.py"), "w", encoding="utf-8").write(_orig)
+
+def _cd4fix(home):
+    """Run just the installer's cd4_score_fix against `home`."""
+    sh = io.open(SH, encoding="utf-8").read()
+    body = sh[sh.index("cd4_score_fix() {"):]
+    body = body[:body.index("\n}\n") + 3]
+    f = os.path.join(T, "cd4fix.sh")
+    io.open(f, "w", encoding="utf-8").write(
+        "set -u\nDRY=0\ninfo(){ printf '%s\\n' \"$*\"; }\n" + body + '\ncd4_score_fix "$1"\n')
+    return subprocess.run(["bash", f, home], capture_output=True, text=True, timeout=120).stdout
+
+_home = os.path.join(T, "tc2fix")
+_out = _cd4fix(_home)
+ck("applied" in _out, f"the CD4episcore fix did not apply\n{_out}")
+_txt = io.open(os.path.join(CD4, "predictions.py"), encoding="utf-8").read()
+ck("to_numeric(df_imm_mapped['Score'], errors='coerce')" in _txt, "the coercion was not inserted")
+ck(_txt.index("to_numeric") < _txt.index("['Imm_score'] = round"), "the coercion landed after the round")
+compile(_txt, "predictions.py", "exec")                       # still valid Python
+ck("already applied" in _cd4fix(_home), "a second run patched it twice")
+ck(io.open(os.path.join(CD4, "predictions.py"), encoding="utf-8").read() == _txt,
+   "a second run changed the file again")
+# a bundle whose line has moved or gone is left alone rather than mangled
+_other = os.path.join(T, "tc2other", "src")
+os.makedirs(_other, exist_ok=True)
+io.open(os.path.join(_other, "predictions.py"), "w", encoding="utf-8").write("x = 1\n")
+ck("not in this bundle version" in _cd4fix(os.path.join(T, "tc2other")),
+   "a bundle without that line was not left alone")
+ck(io.open(os.path.join(_other, "predictions.py"), encoding="utf-8").read() == "x = 1\n",
+   "a bundle without that line was edited anyway")
+
+print("CD4episcore fix ok: coercion inserted once, file still parses, other versions untouched")
+
 print(f"install tests passed ({checks} checks)")
