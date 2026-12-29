@@ -194,9 +194,11 @@ if [ "$SETUP" = force ] || { [ "$SETUP" = auto ] && [ ! -f "$STAMP" ]; }; then
     say "One thing left for you"
     echo "    NetMHCpan 4.2 needs DTU's licence form, so no script may download it:"
     echo "      https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/  (choose Linux)"
-    echo "    They send two files. Installing them is this, and nothing else:"
+    echo "    Hand the tarball over and the install is done for you:"
     echo "      bash install_tools.sh --dir \"$MODELS\" \\"
-    echo "        --archive ~/Downloads/netMHCpan-4.2*.Linux.tar.gz --archive ~/Downloads/data.tar.gz"
+    echo "        --archive ~/Downloads/netMHCpan-4.2*.Linux.tar.gz"
+    echo "    (the dstatic build is that one file, data included. If they also gave you a"
+    echo "     separate data archive, add --archive netmhcpan-data=~/Downloads/data.tar.gz)"
     echo "    Everything else is ready."
   fi
 fi

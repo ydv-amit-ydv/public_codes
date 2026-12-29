@@ -166,7 +166,38 @@ name, so you never have to activate anything before a run — see §7.
 > **No conda, or you prefer virtualenvs?** Everything below works with
 > `bash install_tools.sh --venv`, which makes a `.venv` inside each tool's folder instead.
 > The one place conda is genuinely easier is TLimmuno2, which needs Python ≤ 3.11
-> (§5.7). Skip to §4.
+> (§5.7) — and the installer handles that case on its own now, by having uv fetch a
+> standalone CPython 3.11. Skip to §4.
+
+### 3.1 `CondaToSNonInteractiveError` — already handled, and what it is
+
+On a stock **miniconda** (not Miniforge) you may have seen every environment-building step
+fail at once with:
+
+```
+CondaToSNonInteractiveError: Terms of Service have not been accepted for the following channels.
+    - https://repo.anaconda.com/pkgs/main
+    - https://repo.anaconda.com/pkgs/r
+```
+
+Anaconda put their own channels behind a Terms of Service gate that refuses
+non-interactive use until it is accepted. One refusal took out six steps of
+`install_tools.sh` in a single run: BigMHC, MHCflurry, ImmuScope, TLimmuno2, BepiPred and
+the safety screens.
+
+**You do not need to do anything about this.** The installer asks for
+`--override-channels -c conda-forge`, which has no such gate, is where these packages
+belong, and is what a Miniforge install already defaults to. And if conda refuses anyway
+— for this or any other reason — the tool gets a plain virtualenv instead of being lost;
+the engine finds either, so nothing downstream can tell the difference.
+
+If you *want* conda environments and your conda is pinned to the Anaconda defaults, accept
+them once:
+
+```bash
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+```
 
 ---
 
@@ -515,14 +546,35 @@ DTU academic-licence software. The **download** cannot be scripted — you must 
 licence on their site — but the install can be, and is.
 
 1. Go to <https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/> and request the
-   **Linux** version. You receive two files: the software tarball and the data tarball.
-2. Hand both to the installer:
+   **Linux** version.
+2. Hand whatever they send to the installer. It works out which file is which.
+
+DTU ship 4.2 in two shapes, and which one you get decides whether there is a second file:
+
+**The `dstatic` build — one file, nothing else to fetch.** `netMHCpan-4.2dstatic.Linux.tar.gz`
+is a single statically linked program with its `data/` folder already inside the same
+tarball. There is no `Linux_x86_64/` directory and no separate data download:
 
 ```bash
 cd ~/public_codes/immunoforge
-bash install_tools.sh --archive ~/Downloads/netMHCpan-4.2dstatic.Linux.tar.gz \
-                      --archive ~/Downloads/data.tar.gz
+bash install_tools.sh --archive ~/Downloads/netMHCpan-4.2dstatic.Linux.tar.gz
 ```
+
+**The classic build — two files.** A `netMHCpan` tcsh script beside `Linux_x86_64/bin/`,
+with the data as a second download. Pass both, and name the data one so it cannot be
+mistaken for the program:
+
+```bash
+cd ~/public_codes/immunoforge
+bash install_tools.sh --archive ~/Downloads/netMHCpan-4.2b.Linux.tar.gz \
+                      --archive netmhcpan-data=~/Downloads/data.tar.gz
+```
+
+Either way the installer reports which shape it found, and the engine recognises both. If
+you install by hand instead, nothing needs configuring: the engine looks for a file named
+`netMHCpan` that sits beside **either** a `Linux_x86_64/` folder **or** a `data/version`
+file, and decides which kind it is by reading the file itself (a compiled program has no
+`NMHOME` to patch and needs no `Linux_x86_64/bin/` link).
 
 Under WSL, downloading in Windows and pointing at `/mnt/c/Users/<you>/Downloads/...` is
 fine — reading a tarball off `/mnt/c` once costs nothing; it is only the *installed* tools
@@ -547,7 +599,9 @@ rather than modify your copy, the engine runs a patched copy from its scratch di
 whenever the placeholder is wrong. Editing it yourself also works.
 
 The engine finds any folder with a file named `netMHCpan` beside a `Linux_x86_64/`
-directory, at any depth, so the extra `netMHCpan-4.2/` level above is harmless.
+directory **or** a `data/version` file, at any depth, so the extra `netMHCpan-4.2/` level
+above is harmless. The paragraph above applies to the classic build; the `dstatic` build is
+a compiled program with no script in it, so there is no `NMHOME` and nothing to patch.
 
 **"netMHCpan: no binaries found for Linux_x86_64 .../Linux_x86_64/bin/netMHCpan"** is DTU's
 own message and it means exactly one thing: that file is not executable, or not there. The

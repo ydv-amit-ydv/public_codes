@@ -13,6 +13,7 @@ high, the program shipped under its version name, the execute bit lost on a
 copy off a Windows drive, a macOS build requested by mistake.
 """
 import functools
+import glob
 import http.server
 import io
 import json
@@ -416,5 +417,107 @@ ck("git checkout" not in code and "git show" not in code,
    "the installed model is 2.1 -- see the note above PWM_BASE in install_tools.sh")
 
 print("version guard ok: the 2.0 definitions tracked in git are deliberately not a fallback")
+
+# ---------------------------------------------------------------------------------------
+# The single-executable ("dstatic") netMHCpan build.
+#
+# DTU ship netMHCpan-4.2dstatic.Linux.tar.gz as one statically linked program with data/
+# already inside it and no Linux_x86_64/ folder at all. Everything here used to require
+# that folder, so this build installed correctly and was then invisible to the engine. The
+# fixture below is the real archive's shape, taken from a listing of one: the program at
+# the top with no execute bit (a copy off a Windows drive has none anywhere), data/version,
+# and the macOS AppleDouble junk DTU's own tarball carries.
+STATIC = os.path.join(T, "DTUstatic")
+os.makedirs(STATIC, exist_ok=True)
+ELF = b"\x7fELF\x02\x01\x01\x00" + b"static netMHCpan"
+_sd = "netMHCpan-4.2/data"
+static_tgz = os.path.join(STATIC, "netMHCpan-4.2dstatic.Linux.tar.gz")
+with tarfile.open(static_tgz, "w:gz") as tf:
+    def _add(name, data, mode=0o644):
+        ti = tarfile.TarInfo(name); ti.size = len(data); ti.mode = mode
+        tf.addfile(ti, io.BytesIO(data))
+    _add("netMHCpan-4.2/netMHCpan", ELF, 0o644)          # no execute bit, as it arrives
+    _add(f"{_sd}/version", b"netMHCpan-4.2d\n")
+    _add(f"{_sd}/.DS_Store", b"\x00\x01")
+    _add(f"{_sd}/matrices/BLOSUM50", b"x\n")
+    _add(f"{_sd}/matrices/._BLOSUM62", b"\x00\x01")
+    _add(f"{_sd}/threshold/YYATYRNIFTNTYENIAYWTYNYYTWADLAYLWH.thr.elcont", b"t\n")
+    _add(f"{_sd}/training.pseudo", b"p\n")
+
+out, models = run("--only", "netmhcpan", "--archive", static_tgz,
+                  dirname="static", expect=0)
+ck("single-executable" in out, f"the dstatic build was not recognised as one\n{out}")
+ck("second archive" in out, "it did not say the separate data download is not needed")
+
+home = discover.find_netmhcpan(models)
+ck(home is not None, "the engine cannot find a dstatic install (no Linux_x86_64/ folder)")
+ck(discover.is_static_build(home), "the dstatic program was not read as the program itself")
+state, detail = discover.netmhcpan_binary(home)
+ck(state in ("ok", "fixed"), f"netmhcpan_binary says {state}: {detail}")
+ck(os.access(os.path.join(home, "netMHCpan"), os.X_OK), "the execute bit was not restored")
+ok, detail = discover.netmhcpan_data(home)
+ck(ok, f"the data that shipped inside the archive was not accepted: {detail}")
+ck("shipped inside" in detail, f"the data detail does not say where it came from: {detail}")
+# no NMHOME to patch in a compiled program: the path must come back unchanged, and in
+# particular reading it as text must not raise
+ck(discover.runnable_netmhcpan(home, T) == os.path.join(home, "netMHCpan"),
+   "runnable_netmhcpan did not hand back the static program unchanged")
+# the engine must also repair a by-hand install, where no installer set the bit
+os.chmod(os.path.join(home, "netMHCpan"), 0o644)
+state, _ = discover.netmhcpan_binary(home)
+ck(state == "fixed" and os.access(os.path.join(home, "netMHCpan"), os.X_OK),
+   f"the engine did not put back the execute bit on a by-hand dstatic install ({state})")
+ck(not glob.glob(os.path.join(home, "**", "*Zone.Identifier*"), recursive=True),
+   "Windows' Zone.Identifier side files were left behind")
+
+print("dstatic netMHCpan ok: installed, found, data accepted, execute bit repaired")
+
+# ---------------------------------------------------------------------------------------
+# conda refusing the job.
+#
+# Anaconda put their own channels behind a Terms of Service gate that refuses
+# non-interactive use. On a stock miniconda that single error - CondaToSNonInteractiveError
+# - failed six steps of this script in one run. Two things must hold now: environments are
+# asked for from conda-forge, which has no such gate, and if conda refuses anyway the tool
+# gets a virtualenv instead of being lost.
+CONDA_STUB = os.path.join(T, "fakeconda")
+os.makedirs(CONDA_STUB, exist_ok=True)
+TOS = """CondaToSNonInteractiveError: Terms of Service have not been accepted for the following channels.
+    - https://repo.anaconda.com/pkgs/main
+    - https://repo.anaconda.com/pkgs/r
+"""
+io.open(os.path.join(CONDA_STUB, "conda"), "w", encoding="utf-8").write(
+    '#!/bin/sh\n'
+    'echo "$@" >> "$0.calls"\n'
+    'case "$1" in\n'
+    '  env) echo "# conda environments:"; exit 0 ;;\n'
+    f'  create) cat <<\'EOF\'\n{TOS}EOF\n'
+    '          exit 1 ;;\n'
+    'esac\n'
+    'exit 1\n')
+os.chmod(os.path.join(CONDA_STUB, "conda"), 0o755)
+
+env = dict(PATH=CONDA_STUB + os.pathsep + os.environ["PATH"])
+out, models = run("--only", "bepipred", "--dry-run", dirname="tos", env=env)
+ck("--override-channels -c conda-forge" in out,
+   f"environments are not asked for from conda-forge, which is the channel with no ToS gate\n{out}")
+
+calls = os.path.join(CONDA_STUB, "conda.calls")
+if os.path.exists(os.path.join(CONDA_STUB, "conda.calls")):
+    os.remove(calls)
+# a real (non-dry) run: conda refuses, and the step must still finish
+out, models = run("--only", "bepipred", dirname="tos2", env=env)
+ck("Terms of Service" in out, f"conda's own refusal was swallowed\n{out[-3000:]}")
+ck("conda tos accept" in out, "the user was not told how to accept them if they want to")
+ck("continuing with a virtualenv" in out, f"the step did not fall back to a virtualenv\n{out[-3000:]}")
+ck("FAILED: bepipred" not in out, f"conda's refusal still failed the step\n{out[-3000:]}")
+venv = os.path.join(models, "BepiPred-3.0", ".venv", "bin", "python")
+ck(os.path.exists(venv), f"no virtualenv was built after conda refused\n{out[-2000:]}")
+# and the engine must find that virtualenv without being told
+ck(discover.find_env_python(os.path.join(models, "BepiPred-3.0"),
+                            "IMMUNOFORGE_BEPIPRED_PYTHON", ("esm",), "bepipred") == venv,
+   "the engine does not find the virtualenv conda's refusal fell back to")
+
+print("conda ToS ok: conda-forge is asked for, and a refusal falls back to a virtualenv")
 
 print(f"install tests passed ({checks} checks)")

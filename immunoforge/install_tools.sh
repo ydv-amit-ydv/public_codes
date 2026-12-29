@@ -96,20 +96,55 @@ env_exists() {                                 # env_exists <name>
   "$CONDA" env list 2>/dev/null | awk '{print $1}' | grep -qx "$1"
 }
 
+# Which kind of environment the tool being installed right now actually got. ensure_env
+# sets it; env_has and env_pip read it. It is not simply "is conda here", because conda
+# being here is no longer the same as conda working - see conda_refused below.
+ENV_MODE=venv
+
 # ensure_env <conda name> <venv dir> <python version> <import check> <pip args...>
 #
 # Creates the environment if missing and installs the packages if the import check
 # fails. Returns the interpreter path in REPLY_PY.
+#
+# Environments are built from conda-forge with --override-channels. Anaconda put their own
+# channels (repo.anaconda.com/pkgs/main and /pkgs/r) behind a Terms of Service gate that
+# refuses non-interactive use until it is accepted, and on a stock miniconda that single
+# refusal - CondaToSNonInteractiveError - took out six of this script's steps in one run.
+# conda-forge has no such gate, is where these packages belong, and is what a Miniforge
+# install already defaults to, so asking for it explicitly costs nothing and removes the
+# difference between the two kinds of conda.
+#
+# And if conda refuses anyway, for that reason or any other, the tool gets a plain
+# virtualenv instead of being lost. The engine finds either, so nothing downstream can tell
+# which one a tool ended up with.
 ensure_env() {
   local name="$1" vdir="$2" pyver="$3" check="$4"; shift 4
-  REPLY_PY=""
+  local log
+  REPLY_PY=""; ENV_MODE=venv
   if [ -n "$CONDA" ]; then
+    ENV_MODE=conda
     if env_exists "$name"; then
       info "conda env exists: $name"
+    elif [ "$DRY" = 1 ]; then
+      info "\$ $CONDA create -y -q -n $name python=$pyver --override-channels -c conda-forge"
     else
-      run "'$CONDA' create -y -q -n '$name' python='$pyver'" || return 1
+      log="$(mktemp)"
+      if ! "$CONDA" create -y -q -n "$name" "python=$pyver" \
+             --override-channels -c conda-forge >"$log" 2>&1; then
+        conda_refused "$name" "$log"
+        ENV_MODE=venv
+      fi
+      rm -f "$log"
     fi
-    [ "$DRY" = 1 ] || REPLY_PY="$("$CONDA" run -n "$name" python -c 'import sys; print(sys.executable)' 2>/dev/null)"
+    if [ "$ENV_MODE" = conda ] && [ "$DRY" != 1 ]; then
+      REPLY_PY="$("$CONDA" run -n "$name" python -c 'import sys; print(sys.executable)' 2>/dev/null)"
+      if [ -z "$REPLY_PY" ]; then
+        info "the conda env '$name' does not answer; using a virtualenv instead"
+        ENV_MODE=venv
+      fi
+    fi
+  fi
+  if [ "$ENV_MODE" = conda ]; then
     info "environment: conda env '$name' (found by the engine automatically)"
   else
     if [ -x "$vdir/bin/python" ]; then
@@ -125,9 +160,27 @@ ensure_env() {
   env_pip "$name" "$vdir" "$check" "$@"
 }
 
+# Say what conda said, then say it does not matter.
+conda_refused() {                              # conda_refused <name> <log file>
+  local l
+  info "conda would not create the environment '$1':"
+  while IFS= read -r l; do
+    [ -n "$l" ] && info "    $l"
+  done < <(grep -v '^ *$' "$2" | head -5)
+  if grep -q 'Terms of Service' "$2" 2>/dev/null; then
+    info "  That is Anaconda's Terms of Service gate on their own channels. This script asks"
+    info "  for conda-forge instead, so seeing it here means your conda is pinned to the"
+    info "  defaults. Accept them once if you want conda environments:"
+    info "      conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main"
+    info "      conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r"
+    info "  You do not have to. A virtualenv is being made instead and the engine finds it."
+  fi
+  info "  continuing with a virtualenv"
+}
+
 env_has() {                                    # env_has <name> <vdir> <module>
   [ "$DRY" = 1 ] && return 1
-  if [ -n "$CONDA" ]; then
+  if [ "$ENV_MODE" = conda ]; then
     "$CONDA" run -n "$1" python -c "import $3" >/dev/null 2>&1
   else
     [ -x "$2/bin/python" ] && "$2/bin/python" -c "import $3" >/dev/null 2>&1
@@ -140,7 +193,7 @@ env_pip() {                                    # env_pip <name> <vdir> <import c
     info "already installed: $check"
     return 0
   fi
-  if [ -n "$CONDA" ]; then
+  if [ "$ENV_MODE" = conda ]; then
     run "'$CONDA' run -n '$name' pip install -q $*"
   else
     run "'$vdir/bin/pip' install -q $*"
@@ -395,14 +448,20 @@ ar_collect() {
 # The engine finds a DTU install by its files, not its folder name: any directory holding a
 # `netMHCpan` script beside a Linux_x86_64/ folder, at any depth under the models folder. So
 # the extra netMHCpan-4.2/ level the tarball creates is harmless.
+# DTU ship two shapes. The classic one is a tcsh script beside Linux_x86_64/bin/ with the
+# data as a second download; the "dstatic" one is a single static executable with data/
+# already inside the same tarball and no platform folder at all. Both count.
 dtu_home() {                                   # dtu_home <program>  -> path, or nothing
   local f h
   while IFS= read -r f; do
     h="$(dirname "$f")"
-    [ -d "$h/Linux_x86_64" ] && { printf '%s' "$h"; return 0; }
+    if [ -d "$h/Linux_x86_64" ] || [ -f "$h/data/version" ]; then
+      printf '%s' "$h"; return 0
+    fi
   done < <(find "$DIR" -maxdepth 5 -type f -name "$1" 2>/dev/null | sort)
   return 0
 }
+
 
 # install_dtu <program> <software archive> <data archive>
 install_dtu() {
@@ -412,10 +471,14 @@ install_dtu() {
   if [ -z "$ar" ] && [ -z "$dat" ]; then
     info "$prog is licence-gated: only DTU can hand you the tarball."
     info "  1. https://services.healthtech.dtu.dk/services/$prog-$ver/   (choose Linux)"
-    info "     You get two files: the program, and a separate data archive."
-    info "  2. Install both from disk, no browser needed for this part:"
+    info "  2. Hand over whatever they gave you - this script works out which is which:"
+    info "       bash install_tools.sh --archive ~/Downloads/$prog-$ver*.Linux.tar.gz"
+    info "     Most downloads are two files, the program and a separate data archive; add"
+    info "     the second the same way, and name it so it cannot be mistaken for the first:"
     info "       bash install_tools.sh --archive ~/Downloads/$prog-$ver*.Linux.tar.gz \\"
     info "                             --archive $low-data=~/Downloads/data.tar.gz"
+    info "     The \"dstatic\" build is a single file with the data already inside it; pass"
+    info "     that one on its own and there is nothing else to fetch."
     return 1
   fi
   run "mkdir -p '$d'" || return 1
@@ -428,7 +491,8 @@ install_dtu() {
       run "tar -xzf '$ar' -C '$d'" || return 1
       [ "$DRY" = 1 ] || home="$(dtu_home "$prog")"
       if [ "$DRY" != 1 ] && [ -z "$home" ]; then
-        info "unpacked $ar into $d, but it holds no $prog script beside a Linux_x86_64/ folder."
+        info "unpacked $ar into $d, but it holds no $prog beside either a Linux_x86_64/ folder"
+        info "  or a data/version file."
         info "  What came out: $(ls "$d" 2>/dev/null | tr '\n' ' ')"
         info "  A Darwin_x86_64/ folder means this is the macOS build; ask DTU for the Linux one."
         return 1
@@ -453,6 +517,15 @@ install_dtu() {
   chmod +x "$home/$prog" 2>/dev/null
   chmod +x "$home/Linux_x86_64/bin/"* 2>/dev/null
   find "$home" -name '*Zone.Identifier*' -delete 2>/dev/null
+  # the dstatic build is one executable that carries its own data: no bin/ to link into and
+  # no second download to wait for, so say it is done and stop here
+  if [ ! -d "$home/Linux_x86_64" ] && [ -f "$home/data/version" ]; then
+    info "  the single-executable build: its data came with it ($(ls "$home/data" 2>/dev/null | wc -l | tr -d ' ') files in data/),"
+    info "  so there is no second archive to fetch."
+    [ -x "$home/$prog" ] || info "WARNING: $home/$prog is not executable"
+    [ -z "$dat" ] || info "  the data archive you also passed is not needed and was ignored"
+    return 0
+  fi
   # 4.2 ships the program under its version name while the script asks for the bare one.
   if [ ! -e "$home/Linux_x86_64/bin/$prog" ]; then
     v="$(ls "$home/Linux_x86_64/bin/" 2>/dev/null | grep -E "^$prog-[0-9.]+[a-z]*\$" | head -1)"
@@ -502,6 +575,17 @@ install_dtu() {
 
 do_netmhcpan()   { install_dtu netMHCpan   "$AR_NETMHCPAN"   "$AR_NETMHCPAN_DATA"; }
 do_netmhciipan() { install_dtu netMHCIIpan "$AR_NETMHCIIPAN" "$AR_NETMHCIIPAN_DATA"; }
+
+# Said by the two steps that pin wheels stopping at 3.11, when no such interpreter can be
+# found and conda is not there to make one either.
+old_python_advice() {                          # old_python_advice <step name> <what pins it>
+  info "$2 has no wheel for $("$PY" -V 2>&1 | cut -d' ' -f2), and no python3.9-3.11 was"
+  info "found. Install uv and run this step again: it then fetches a standalone CPython"
+  info "3.11 itself (~30 MB, no root, nothing outside ~/.local/share/uv)."
+  info "    curl -LsSf https://astral.sh/uv/install.sh | sh"
+  info "    bash install_tools.sh --only $1"
+  info "conda works too (INSTALL.md 3)."
+}
 
 # ---------------------------------------------------------------- the tools
 
@@ -708,7 +792,7 @@ do_mhcflurry() {
   else
     run "'$dl' fetch models_class1_presentation" || return 1   # 160 MB
   fi
-  [ -n "$CONDA" ] || info "no clone to find: export MHCFLURRY_PYTHON=$py"
+  [ "$ENV_MODE" = conda ] || info "no clone to find: export MHCFLURRY_PYTHON=$py"
   return 0
 }
 
@@ -768,25 +852,18 @@ do_immuscope() {
 }
 
 do_tlimmuno2() {
-  local h="$DIR/TLimmuno2" py="" c
+  local h="$DIR/TLimmuno2" py=""
   clone https://github.com/XSLiuLab/TLimmuno2.git "$h" || return 1
-  # TensorFlow 2.15 (Keras 2) is required: Keras 3 cannot load these models. With conda the
-  # environment is simply built on Python 3.11; with venv we must find such an interpreter.
-  if [ -n "$CONDA" ]; then
-    ensure_env tlimmuno2 "$h/.venv" 3.11 tensorflow '"tensorflow-cpu==2.15.1" "numpy<2" pandas' || return 1
-    return 0
-  fi
+  # TensorFlow 2.15 (Keras 2) is required: Keras 3 cannot load these models. conda would
+  # simply build the environment on 3.11, but conda can refuse (see conda_refused), and the
+  # virtualenv it falls back to is built from $PY - so the older interpreter is resolved
+  # here either way, and only its absence WITH no conda is fatal.
   py="$(older_python)"
-  if [ -z "$py" ]; then
-    info "tensorflow-cpu 2.15.1 has no wheel for $("$PY" -V 2>&1 | cut -d' ' -f2), and no"
-    info "python3.9-3.11 was found. Install uv and run this step again; it then fetches a"
-    info "standalone CPython 3.11 itself (~30 MB, no root):"
-    info "    curl -LsSf https://astral.sh/uv/install.sh | sh"
-    info "    bash install_tools.sh --only tlimmuno2"
-    info "conda works too (INSTALL.md 3)."
+  if [ -z "$py" ] && [ -z "$CONDA" ]; then
+    old_python_advice tlimmuno2 "tensorflow-cpu 2.15.1"
     return 1
   fi
-  PY="$py" ensure_env tlimmuno2 "$h/.venv" 3.11 tensorflow '"tensorflow-cpu==2.15.1" "numpy<2" pandas' || return 1
+  PY="${py:-$PY}" ensure_env tlimmuno2 "$h/.venv" 3.11 tensorflow '"tensorflow-cpu==2.15.1" "numpy<2" pandas' || return 1
   return 0
 }
 
@@ -828,7 +905,7 @@ do_bepipred() {
   fi
   ensure_env bepipred "$h/.venv" 3.11 esm 'fair-esm plotly pandas numpy' || return 1
   ensure_torch bepipred "$h/.venv" || return 1
-  if [ -n "$CONDA" ]; then
+  if [ "$ENV_MODE" = conda ]; then
     info "the engine looks for a conda env named 'bepipred' on its own; if it does not find"
     info "  this one, set Settings -> bepipred -> python to ${REPLY_PY:-<that env>/bin/python}"
   else
@@ -875,21 +952,15 @@ do_screen() {
   #     pandas 2+ rejects as a bad delimiter.
   #   * IFNepitope2 hard-pins pandas==1.4.0 and scikit-learn==1.2.1, neither of which has a
   #     wheel here, so it goes in with --no-deps; 1.5.3 and 1.2.2 run it fine.
-  local ipy="$PY"
-  if [ -z "$CONDA" ]; then
-    ipy="$(older_python)"
-    if [ -z "$ipy" ]; then
-      info "these tools pin pandas 1.5.x and scikit-learn 1.2.x, which have no wheel for"
-      info "$("$PY" -V 2>&1), and no older interpreter was found. The quickest fix needs no"
-      info "root and installs nothing system wide:"
-      info "    curl -LsSf https://astral.sh/uv/install.sh | sh"
-      info "    bash install_tools.sh --only screen"
-      info "(this script then has uv fetch a standalone CPython 3.11, about 30 MB. conda"
-      info " works too; so does a python3.11 from your distribution, where it has one.)"
-      return 1
-    fi
+  # Resolved whether or not conda is here: conda can refuse, and the virtualenv ensure_env
+  # then falls back to is built from $PY.
+  local ipy
+  ipy="$(older_python)"
+  if [ -z "$ipy" ] && [ -z "$CONDA" ]; then
+    old_python_advice screen "pandas 1.5.3 and scikit-learn 1.2.x"
+    return 1
   fi
-  PY="$ipy" ensure_env vaxscreen "$DIR/vaxscreen-env" 3.11 pandas '"numpy<2" "pandas==1.5.3" joblib tqdm' || return 1   # tqdm: IFNepitope2 needs it and --no-deps skips it
+  PY="${ipy:-$PY}" ensure_env vaxscreen "$DIR/vaxscreen-env" 3.11 pandas '"numpy<2" "pandas==1.5.3" joblib tqdm' || return 1   # tqdm: IFNepitope2 needs it and --no-deps skips it
   local py="$REPLY_PY"
   [ "$DRY" = 1 ] || [ -n "$py" ] || return 1
   env_pip vaxscreen "$DIR/vaxscreen-env" toxinpred3 toxinpred3 algpred2 || return 1

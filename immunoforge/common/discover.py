@@ -32,10 +32,34 @@ def _walk(root):
         yield dp, dns, fns
 
 
+def is_static_build(home):
+    """True when `home/netMHCpan` is the compiled program itself rather than DTU's tcsh wrapper.
+
+    DTU ship two shapes of the same release. The classic one is a tcsh script beside a
+    `Linux_x86_64/bin/` folder holding the program and a separately-downloaded `data/`. The
+    `dstatic` one - netMHCpan-4.2dstatic.Linux.tar.gz - is a single statically linked
+    executable with `data/` already inside the same tarball, and no platform folder at all.
+    Everything here used to require the first shape, so a dstatic install was invisible to
+    the engine no matter how correctly it had been unpacked.
+
+    The file decides, not the name: ELF magic means it is the program.
+    """
+    try:
+        with open(os.path.join(home, "netMHCpan"), "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
 def find_netmhcpan(root):
-    """Directory holding the netMHCpan script and its Linux_x86_64 folder (shallowest wins)."""
+    """Directory holding the netMHCpan program (shallowest wins).
+
+    Either shape counts: the tcsh script beside `Linux_x86_64/`, or the dstatic build, which
+    has no such folder and is recognised by the `data/version` it carries with it.
+    """
     hits = [dp for dp, dns, fns in _walk(root)
-            if "netMHCpan" in fns and os.path.isdir(os.path.join(dp, "Linux_x86_64"))]
+            if "netMHCpan" in fns and (os.path.isdir(os.path.join(dp, "Linux_x86_64"))
+                                       or os.path.isfile(os.path.join(dp, "data", "version")))]
     return min(hits, key=lambda p: p.count(os.sep)) if hits else None
 
 
@@ -52,6 +76,18 @@ def netmhcpan_binary(home):
     Returns (state, detail) where state is one of ok / fixed / linked / missing / nested / foreign.
     `fixed` means an execute bit was restored; it is what the user sees instead of a failure.
     """
+    if is_static_build(home):
+        # one file, nothing to link and nowhere to link it: only the execute bit can be wrong,
+        # and off a Windows drive it always is
+        prog = os.path.join(home, "netMHCpan")
+        if os.access(prog, os.X_OK):
+            return "ok", prog
+        try:
+            os.chmod(prog, os.stat(prog).st_mode | 0o111)
+        except OSError as e:
+            return "missing", f"{prog} is the program but cannot be made executable ({e})"
+        return ("fixed" if os.access(prog, os.X_OK) else "missing"), prog
+
     was_broken = not os.access(os.path.join(home, "Linux_x86_64", "bin", "netMHCpan"), os.X_OK)
     # the tcsh script itself, and every program the tarball ships: a copy taken off a Windows
     # drive arrives with no execute bit anywhere, and none of it is meant to be unexecutable
@@ -104,11 +140,16 @@ def netmhcpan_data(home):
     "unpack it in the same folder" is easy to follow one level too high. When the files are
     at the top, they are linked into place rather than moved or copied.
     """
+    top = os.path.join(home, "data")
+    if is_static_build(home) and os.path.isfile(os.path.join(top, "version")):
+        # the dstatic tarball carries its own data and the program reads it from here, so
+        # there is no second download to chase and nothing to link
+        return True, f"{len(os.listdir(top))} files in data/ (shipped inside the program archive)"
+
     want = os.path.join(home, "Linux_x86_64", "data")
     stamp = os.path.join(want, "version")                 # the first file the program opens
     if os.path.isfile(stamp):
         return True, f"{len(os.listdir(want))} files in Linux_x86_64/data"
-    top = os.path.join(home, "data")
     if not os.path.exists(want) and os.path.isfile(os.path.join(top, "version")):
         try:
             os.symlink(os.path.join("..", "data"), want)
@@ -317,9 +358,11 @@ def runnable_netmhcpan(home, workdir):
     modifying your copy, run a patched copy from workdir when (and only when) needed.
     """
     script = os.path.join(home, "netMHCpan")
+    if is_static_build(home):
+        return script                                     # a compiled program, with no NMHOME in it
     try:
         text = open(script).read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return script
     m = _NMHOME.search(text)
     if not m or m.group(2).rstrip("/") == home.rstrip("/"):

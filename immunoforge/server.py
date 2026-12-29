@@ -58,8 +58,10 @@ def health_netmhcpan(deep):
     # install is one command once the two files are on disk (INSTALL.md 6.1).
     missing = (f"not found under {config.search_root()}. DTU must send you the tarball "
                "themselves (services.healthtech.dtu.dk/services/NetMHCpan-4.2/, choose "
-               "Linux); then install both files it comes with: bash install_tools.sh "
-               "--archive <netMHCpan-4.2*.Linux.tar.gz> --archive <data.tar.gz>")
+               "Linux); then hand it over and the install is done for you: bash "
+               "install_tools.sh --archive <netMHCpan-4.2*.Linux.tar.gz>. The dstatic "
+               "build is that one file and nothing more; if DTU also gave you a separate "
+               "data archive, add --archive netmhcpan-data=<data.tar.gz>")
     checks = [_check("install dir", os.path.isdir(m.get("home") or ""),
                      (m.get("home") or missing) + _auto(m, "home"))]
     checks.append(_check("netMHCpan script executable", os.access(script, os.X_OK), script))
