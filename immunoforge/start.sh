@@ -107,8 +107,11 @@ system_packages() {
 ensure_uv() {
   command -v uv >/dev/null 2>&1 && return 0
   [ -x "$HOME/.local/bin/uv" ] && { export PATH="$HOME/.local/bin:$PATH"; return 0; }
-  [ -z "$IEDB" ] && return 0                               # --light: the bundles are skipped anyway
-  say "Installing uv (runs the IEDB bundles' environments)"
+  # It used to be fetched only for --iedb, because the bundles were the only thing that
+  # needed it. It now also supplies the CPython 3.11 that the screening tools and TLimmuno2
+  # need when there is no conda and the system python is newer, which is every current
+  # Ubuntu. So it is worth the 30 MB on any first run.
+  say "Installing uv (environments for the IEDB bundles, and a CPython 3.11 where one is needed)"
   if curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null 2>&1; then
     export PATH="$HOME/.local/bin:$PATH"
     command -v uv >/dev/null 2>&1 && { echo "    ok"; return 0; }

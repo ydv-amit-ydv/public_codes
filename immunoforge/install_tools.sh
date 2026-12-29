@@ -22,7 +22,12 @@
 # with the unpacking, the execute bits and the data folder done for you. See INSTALL.md 6.1.
 #
 # Every step is skipped when its result is already there, so re-running is safe.
-# Tested on Ubuntu under WSL2. INSTALL.md section 2.2 lists the apt packages.
+#
+# Tested on Ubuntu under WSL2, and run end to end on a container with python3 3.13, no
+# conda and no distribution python3.11 - the hardest case, because three steps pin wheels
+# that stop at 3.11. Eight of the nine steps installed there (the ninth, MixMHC2pred, only
+# because that network blocks all three of its sources). INSTALL.md section 2.2 lists the
+# apt packages.
 #
 # Usage:
 #   bash install_tools.sh [--dir DIR] [--iedb] [--only NAME,NAME] [--venv] [--dry-run]
@@ -156,14 +161,31 @@ ensure_torch() {                               # ensure_torch <name> <vdir>
 
 # Echo a python3.9-3.11, or nothing. Several pinned wheels (pandas 1.5.x, TensorFlow 2.15)
 # stop at 3.11, and building them from source on a newer interpreter fails.
+#
+# The apt answer this used to give -- "sudo apt install python3.11-venv" -- is wrong on a
+# current Ubuntu: 24.04 ships 3.12 and has no python3.11 package at all, 25.04 ships 3.13,
+# so the advice sent people to a package that does not exist. uv installs a standalone
+# CPython 3.11 in about two seconds and 30 MB, needs no root, and touches nothing system
+# wide, so it is asked before anything is given up on. uv is already a dependency of the
+# two IEDB bundles, so this is not a new one.
 older_python() {
-  local c
+  local c p
   if "$PY" -c 'import sys; sys.exit(0 if sys.version_info[:2] <= (3,11) else 1)' 2>/dev/null; then
     echo "$PY"; return 0
   fi
   for c in python3.11 python3.10 python3.9; do
     command -v "$c" >/dev/null 2>&1 && { echo "$c"; return 0; }
   done
+  command -v uv >/dev/null 2>&1 || return 1
+  for c in 3.11 3.10; do
+    p="$(uv python find "$c" 2>/dev/null)"                 # one uv has already installed
+    [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return 0; }
+  done
+  info "fetching a CPython 3.11 with uv (no root, nothing installed system wide)" >&2
+  uv python install 3.11 >&2 || return 1
+  p="$(uv python find 3.11 2>/dev/null)"
+  [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return 0; }
+  return 1
 }
 
 need() {                                       # need <cmd> <apt package>
@@ -184,6 +206,7 @@ clone() {                                      # clone <url> <target>
 # 150 MB file, so it is an hour by default and can be raised with FETCH_MAX_TIME.
 FETCH_CONNECT="${FETCH_CONNECT:-25}"
 FETCH_MAX_TIME="${FETCH_MAX_TIME:-3600}"
+IMMUSCOPE_DATA="https://zenodo.org/api/records/14810445/files/ImmuScope-data.tar.gz/content"
 
 fetch() {                                      # fetch <url> <output file>
   [ "$DRY" = 1 ] || info "downloading $(basename "$1")"
@@ -193,6 +216,10 @@ fetch() {                                      # fetch <url> <output file>
     return 0
   fi
   info "could not download $1"
+  # Set by a caller that has somewhere else to try: saying "fetch it by hand" after the
+  # first of three sources, and again after the second, is three times the noise and twice
+  # wrong. The caller says it once, at the end, if every source has failed.
+  [ "${FETCH_NO_HINT:-0}" = 1 ] && return 1
   info "  If this host is unreachable from your network, fetch the file on any machine that"
   info "  can see it and install it from disk:"
   info "      bash install_tools.sh --archive /path/to/$(basename "$1")"
@@ -534,7 +561,7 @@ pwm_stamp() {                                  # pwm_stamp <PWMdef dir> <where i
 # bonus, so a missing Mouse zip is a note rather than a reason to go to the next host and
 # end up with two versions side by side.
 pwm_fetch_from() {                             # pwm_fetch_from <clone> <base url>
-  local m="$1" host="$2" sp
+  local m="$1" host="$2" sp FETCH_NO_HINT=1    # there are more sources after this one
   for sp in Human Mouse; do
     if fetch "$host/data/PWMdef/PWMdef_$sp.zip" "$m/PWMdef_$sp.zip"; then
       run "unzip -ojq '$m/PWMdef_$sp.zip' -d '$m/PWMdef'" || return 1
@@ -574,6 +601,7 @@ pwm_from_release() {                           # pwm_from_release <clone>
     return 1
   fi
   z="$m/.release.zip"
+  local FETCH_NO_HINT=1
   for u in $urls; do
     info "  $(basename "$u")"
     fetch "$u" "$z" || continue
@@ -697,9 +725,38 @@ do_immuscope() {
   if [ -f "$h/data/raw/pseudosequence.2023.dat" ]; then
     info "pseudosequence table already present"
   else
-    # one file out of a 3 GB archive: stream it, never keep the archive
+    # One small file out of a 3 GB archive: streamed into tar, so the archive is never kept.
+    #
+    # This was the last download in the script still calling curl directly, which meant it
+    # was also the last one with no connect timeout -- the same five-minute-per-try silence
+    # that made the PWMdef step look hung, except on the longest transfer of the lot.
+    #
+    # --retry is OFF on purpose here. A retry restarts the transfer from byte zero, and tar
+    # has already eaten the first half of the stream, so the second attempt feeds it a
+    # second archive header and it dies with a confusing error instead of the clean network
+    # one. The whole pipeline is retried instead, tar and all.
     run "mkdir -p '$h/data/raw'" || return 1
-    run "curl -fsSL --retry 3 'https://zenodo.org/api/records/14810445/files/ImmuScope-data.tar.gz/content' | tar -xz -C '$h' --wildcards '*pseudosequence.2023.dat'" || return 1
+    if [ "$DRY" = 1 ]; then
+      info "\$ curl .../ImmuScope-data.tar.gz | tar -xz --wildcards '*pseudosequence.2023.dat'"
+    else
+      local try ok=0
+      for try in 1 2 3; do
+        [ "$try" = 1 ] || info "retrying the stream (attempt $try of 3)"
+        if curl -fSL --progress-bar --no-retry-all-errors --retry 0 \
+             --connect-timeout "$FETCH_CONNECT" --max-time "$FETCH_MAX_TIME" \
+             "$IMMUSCOPE_DATA" | tar -xz -C "$h" --wildcards '*pseudosequence.2023.dat'; then
+          ok=1; break
+        fi
+      done
+      if [ "$ok" != 1 ]; then
+        info "could not stream the pseudosequence table out of ImmuScope-data.tar.gz."
+        info "  It is one file in a 3 GB archive, so there is no small download for it."
+        info "  Fetch it from any machine that can reach zenodo.org:"
+        info "      $IMMUSCOPE_DATA"
+        info "  then put pseudosequence.2023.dat in $h/data/raw/ by hand."
+        return 1
+      fi
+    fi
     if [ "$DRY" != 1 ] && [ ! -f "$h/data/raw/pseudosequence.2023.dat" ]; then
       f="$(find "$h" -name pseudosequence.2023.dat -print -quit 2>/dev/null)"
       [ -n "$f" ] && run "mv '$f' '$h/data/raw/'"
@@ -719,16 +776,14 @@ do_tlimmuno2() {
     ensure_env tlimmuno2 "$h/.venv" 3.11 tensorflow '"tensorflow-cpu==2.15.1" "numpy<2" pandas' || return 1
     return 0
   fi
-  if "$PY" -c 'import sys; sys.exit(0 if sys.version_info[:2] <= (3,11) else 1)' 2>/dev/null; then
-    py="$PY"
-  else
-    for c in python3.11 python3.10 python3.9; do
-      command -v "$c" >/dev/null 2>&1 && { py="$c"; break; }
-    done
-  fi
+  py="$(older_python)"
   if [ -z "$py" ]; then
-    info "tensorflow-cpu 2.15.1 has no wheel for $("$PY" -V 2>&1 | cut -d' ' -f2), and no python3.9-3.11 was found"
-    info "install conda (INSTALL.md 3) or: sudo apt install -y python3.11-venv"
+    info "tensorflow-cpu 2.15.1 has no wheel for $("$PY" -V 2>&1 | cut -d' ' -f2), and no"
+    info "python3.9-3.11 was found. Install uv and run this step again; it then fetches a"
+    info "standalone CPython 3.11 itself (~30 MB, no root):"
+    info "    curl -LsSf https://astral.sh/uv/install.sh | sh"
+    info "    bash install_tools.sh --only tlimmuno2"
+    info "conda works too (INSTALL.md 3)."
     return 1
   fi
   PY="$py" ensure_env tlimmuno2 "$h/.venv" 3.11 tensorflow '"tensorflow-cpu==2.15.1" "numpy<2" pandas' || return 1
@@ -825,8 +880,12 @@ do_screen() {
     ipy="$(older_python)"
     if [ -z "$ipy" ]; then
       info "these tools pin pandas 1.5.x and scikit-learn 1.2.x, which have no wheel for"
-      info "$("$PY" -V 2>&1). Install an older interpreter (sudo apt install -y python3.11-venv)"
-      info "and run again, or install conda, which the installer uses to make a 3.11 environment."
+      info "$("$PY" -V 2>&1), and no older interpreter was found. The quickest fix needs no"
+      info "root and installs nothing system wide:"
+      info "    curl -LsSf https://astral.sh/uv/install.sh | sh"
+      info "    bash install_tools.sh --only screen"
+      info "(this script then has uv fetch a standalone CPython 3.11, about 30 MB. conda"
+      info " works too; so does a python3.11 from your distribution, where it has one.)"
       return 1
     fi
   fi

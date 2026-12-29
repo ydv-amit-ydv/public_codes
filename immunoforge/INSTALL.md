@@ -479,9 +479,23 @@ conda create -y -n tlimmuno2 python=3.11
 conda run -n tlimmuno2 pip install "tensorflow-cpu==2.15.1" "numpy<2" pandas
 ```
 
-`TLIMMUNO2_PYTHON` overrides. With `--venv` on a system whose `python3` is 3.12 or newer,
-the script looks for `python3.11`/`3.10`/`3.9` and tells you to install one if there is
-none.
+`TLIMMUNO2_PYTHON` overrides.
+
+**On a system whose `python3` is 3.12 or newer and that has no conda** — which is every
+current Ubuntu — TensorFlow 2.15.1 has no wheel at all, and the same goes for the screening
+tools in §5.9. The installer looks for `python3.11`/`3.10`/`3.9` on the PATH, and failing
+that has **uv** fetch a standalone CPython 3.11: about 30 MB, two seconds, no root, and
+nothing touched outside `~/.local/share/uv`. `start.sh` installs uv on its first run for
+this reason. If you are running `install_tools.sh` on its own and it says it found no older
+interpreter:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+bash install_tools.sh --only tlimmuno2,screen
+```
+
+(The advice this used to give was `sudo apt install python3.11-venv`, which is wrong on
+Ubuntu 24.04 and later: there is no `python3.11` package there at all.)
 
 ### 5.8 IEDB class I immunogenicity (Calis 2013) — already installed
 
