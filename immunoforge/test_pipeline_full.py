@@ -26,14 +26,20 @@ PF.main(["--peptides", pep, "--out", out, "--alleles", "HLA-A*02:01,HLA-DRB1*01:
 
 # every stage kept, in the order it ran
 have = sorted(d for d in os.listdir(out) if os.path.isdir(os.path.join(out, d)))
-assert have == ["01_input", "02_epitopes", "03_tolerance", "04_selection", "05_construct"], have
+assert have == ["01_input", "02_epitopes", "03_tolerance", "04_screening",
+                "05_selection", "06_construct"], have
 
 for rel in ("01_input/peptides.csv", "02_epitopes/all_windows.csv", "02_epitopes/binders.csv",
-            "03_tolerance/tolerance.json", "04_selection/selected.csv",
-            "05_construct/construct.fasta", "05_construct/construct.json",
-            "05_construct/parts.csv", "05_construct/junction_windows.csv"):
+            "03_tolerance/tolerance.json", "04_screening/screened.csv", "04_screening/screening.json",
+            "05_selection/selected.csv", "05_selection/survivors.fasta",
+            "06_construct/construct.fasta", "06_construct/construct.json",
+            "06_construct/parts.csv", "06_construct/junction_windows.csv"):
     p = os.path.join(out, rel)
     assert os.path.getsize(p) > 0, f"empty or missing: {rel}"
+
+# the clean epitope export is proper FASTA, and it is what the construct was built from
+fa = open(os.path.join(out, "05_selection/survivors.fasta")).read()
+assert fa.startswith(">") and fa.rstrip().endswith(tuple(PF.construct.AA)), "survivors.fasta is not FASTA"
 
 man = json.load(open(os.path.join(out, "manifest.json")))
 assert man["counts"]["windows_scored"] > 0 and man["counts"]["binders"] > 0, man["counts"]
@@ -45,12 +51,15 @@ assert "class_II_epitopes" in man["LIMITS"] and "near chance" not in man["LIMITS
 assert "BELOW chance" in man["LIMITS"]["class_II_epitopes"]
 # whether self-filtering actually happened is recorded either way, never assumed
 assert man["tolerance"]["applied"] in (True, False) and man["tolerance"]["effect"]
+# and the same for the toxicity/allergenicity screen: applied or not, it is on the record
+assert man["screening"]["applied"] in (True, False) and man["screening"]["effect"]
+assert "screening" in man["LIMITS"]
 
-con = json.load(open(os.path.join(out, "05_construct/construct.json")))
+con = json.load(open(os.path.join(out, "06_construct/construct.json")))
 assert set(con["sequence"]) <= PF.construct.AA, "construct has non-standard residues"
 assert con["length"] == len(con["sequence"])
 # joining epitopes invents sequence that was in no input, and it is scored, not ignored
-assert len(open(os.path.join(out, "05_construct/junction_windows.csv")).readlines()) > 1
+assert len(open(os.path.join(out, "06_construct/junction_windows.csv")).readlines()) > 1
 
 # the zip holds the stages, not just the summary
 z = zipfile.ZipFile(os.path.join(out, "all_stages.zip"))
@@ -67,4 +76,5 @@ assert len(man2["constructs"]) == 2, man2["constructs"]
 assert {c["label"] for c in man2["constructs"]} == {"epA", "epB"}, man2["constructs"]
 
 shutil.rmtree(TMP, ignore_errors=True)
-print("pipeline_full ok: 5 stages kept, manifest carries the limits, separate mode builds one per peptide")
+print("pipeline_full ok: 6 stages kept (screening + clean FASTA export included), "
+      "manifest carries the limits, separate mode builds one per peptide")
