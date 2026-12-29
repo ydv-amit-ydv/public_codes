@@ -916,12 +916,42 @@ A `"` or `*` in a sequence makes NetCTLpan return nothing for the whole protein,
 are replaced by `X` first, with a warning. Windows containing other stray characters are
 skipped and the page says so.
 
-### 8.7 A model fails mid-run
+### 8.7 A model fails mid-run, or you stop a run
 
 The run logs it (`✗ CD4episcore failed and is skipped: ...`), closes that stage with the
-reason, warns on the results page and carries on with the other models. A class that
-finished with a failed model is not saved for reuse, so pressing Run again retries it. Only
-if *every* selected model fails does the run fail.
+reason, warns on the results page and carries on with the other models. Only if *every*
+selected model fails does the run fail.
+
+**The models that worked are kept, so running again is cheap.** Each model's output is
+stored under a fingerprint of exactly what it was given — the peptides, the alleles, the
+settings, the engine version, and where that predictor is installed and when its program
+last changed. Press Run again and the log shows
+
+```
+↻ NetMHCIIpan: reusing the result an earlier run already produced
+↻ MixMHC2pred: reusing the result an earlier run already produced
+==> CD4episcore ...
+```
+
+so only the model that failed actually runs. That is also how a partial result is
+**upgraded**: fix the tool, run the same job again, and the new model joins the ones that
+were already there. A run you cancelled, or one cut short by a reboot, keeps whatever had
+finished by then in the same way.
+
+Three things worth knowing:
+
+- **A failure is never stored**, only a result. A tool that was broken on Tuesday and fixed
+  on Wednesday gets a fresh attempt every time.
+- **Change anything that matters and it recomputes.** Different peptides, different
+  alleles, different settings, a reinstalled or upgraded predictor — each is a different
+  fingerprint. The store can only make a run faster, never change its answer.
+- **It is the same switch as the prediction cache.** Settings → Performance → cache off
+  disables both; Settings → Stored data clears both. The store is swept of anything
+  untouched for 30 days.
+
+This replaces the old behaviour, where a class that finished with a failed model was not
+saved at all and pressing Run again recomputed every model, including the ones that had
+been fine.
 
 ### 8.8 Port 5000 is taken
 

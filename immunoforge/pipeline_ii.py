@@ -20,7 +20,7 @@ import funnel
 import report
 from guard import try_model
 
-from common import alleles as allele_lib, config
+from common import alleles as allele_lib, config, runstore
 import cd4episcore_runner as cd
 import immuscope_runner as isc
 import mixmhc2pred_runner as m2
@@ -179,6 +179,10 @@ def run(params, job):
     for st in stage_plan(p, n_pep):
         job.stage(st["name"], st["label"], st["weight"], work=st["work"])
     scan_keys = ["Protein", "Start", "Peptide", "Allele"]
+    # A fingerprint per model, so a run that lost one does not recompute the rest. The
+    # sequences go in whole: for a scan they decide the positions a model reports, and the
+    # peptide frame alone would not tell two different proteins apart.
+    seqdig = runstore.digest(seqs) if seqs else None
 
     manual = p["funnel"]["mode"] == "manual"
     failed = []                                  # models that broke and were skipped (see guard.py)
@@ -200,7 +204,12 @@ def run(params, job):
                 if df.empty:
                     raise RuntimeError("NetMHCIIpan returned no results (see the log).")
                 return df, n
-            got = try_model("NetMHCIIpan", "netmhciipan", _nii, job, warns, failed)
+            got = try_model("NetMHCIIpan", "netmhciipan", _nii, job, warns, failed,
+                            memo=runstore.fingerprint(
+                                "netmhciipan", peps, p["alleles"],
+                                {"kinds": sorted(kinds), "version": p["version"], "seqs": seqdig,
+                                 "lengths": sorted(p["lengths"] or sorted({len(x) for x in uniq}))},
+                                "netmhciipan"))
             if got is None:
                 m["netmhciipan_el"] = m["netmhciipan_ba"] = False
                 kinds = ()
@@ -210,7 +219,9 @@ def run(params, job):
                 job.finish_stage("netmhciipan", f"{len(nii):,} predictions")
         mix = None
         if m["mixmhc2pred"]:
-            got = try_model("MixMHC2pred", "mixmhc2pred", lambda: m2.predict(peps, p["alleles"], seqs, job=job), job, warns, failed)
+            got = try_model("MixMHC2pred", "mixmhc2pred", lambda: m2.predict(peps, p["alleles"], seqs, job=job), job, warns, failed,
+                            memo=runstore.fingerprint("mixmhc2pred", peps, p["alleles"],
+                                                      {"seqs": seqdig}, "mixmhc2pred"))
             if got is None:
                 m["mixmhc2pred"] = False
             else:
@@ -237,7 +248,8 @@ def run(params, job):
             if gated:
                 job.log(f"chain: {len(use):,} of {n_pep:,} peptides pass the binding filters -> CD4episcore")
             if use:
-                chop = try_model("CD4episcore", "cd4episcore", lambda: cd.predict(use, job=job), job, warns, failed)
+                chop = try_model("CD4episcore", "cd4episcore", lambda: cd.predict(use, job=job), job, warns, failed,
+                                 memo=runstore.fingerprint("cd4episcore", use, (), None, "iedb_bundle_ii"))
                 if chop is None:
                     m["cd4episcore"] = False
                 else:
@@ -263,7 +275,8 @@ def run(params, job):
                 warns.append(f"{label} had nothing to score (no pair passed the binding filters).")
                 m[key] = False
                 continue
-            got = try_model(label, key, lambda: runner.predict(pairs, job=job), job, warns, failed)
+            got = try_model(label, key, lambda: runner.predict(pairs, job=job), job, warns, failed,
+                            memo=runstore.fingerprint(key, pairs, (), None, key))
             if got is None:
                 m[key] = False
                 continue

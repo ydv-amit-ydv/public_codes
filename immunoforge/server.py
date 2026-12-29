@@ -23,7 +23,7 @@ sys.path.insert(0, HERE)
 
 from common import alleles as allele_lib, config, discover, population            # noqa: E402
 from common.jobs import MANAGER                              # noqa: E402
-from common import runs, predcache, hostself, selfupdate                # noqa: E402
+from common import runs, predcache, hostself, selfupdate, runstore      # noqa: E402
 import netmhcpan_app, bigmhc_app, bigmhc_runner as bm       # noqa: E402
 import mixmhcpred_runner as mx, prime_runner as pr           # noqa: E402
 import mhcflurry_runner as mf, iedb_processing as ip         # noqa: E402
@@ -1256,12 +1256,14 @@ def _host_error(params):
 
 @main.get("/api/cache")
 def api_cache_get():
-    return jsonify(size=predcache.size())
+    n, b = runstore.size()
+    return jsonify(size=predcache.size(), model_results={"entries": n, "bytes": b})
 
 
 @main.delete("/api/cache")
 def api_cache_clear():
     predcache.clear()
+    runstore.clear()
     return jsonify(ok=True)
 
 
@@ -1277,6 +1279,9 @@ def api_reset():
     if what in ("all", "cache"):
         predcache.clear()
         done["prediction_cache"] = True
+        # each model's finished output, which is what lets a run that lost one model
+        # reuse the rest rather than recompute them (common/runstore.py)
+        done["model_results"] = runstore.clear()
     if what in ("all", "checkpoints"):
         import shutil
         d = os.path.join(config.workspace(), "checkpoints")

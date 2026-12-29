@@ -15,7 +15,7 @@ import pandas as pd
 
 import comparative
 
-from common import alleles as allele_lib, config
+from common import alleles as allele_lib, config, runstore
 import bigmhc_runner as bm
 import calis_immunogenicity as ci
 import iedb_processing as ip
@@ -239,6 +239,8 @@ def run(params, job):
     seqs = nm.context_sequences(p["text"], p["mode"])
     fstats = []
     nmp = mix = pri = iedb = mhcf = ctl = chop = None
+    # Each model below carries a fingerprint of what it is about to be given, so a run
+    # that lost one model does not recompute the rest. See common/runstore.py.
     if manual:
         base, ran, fstats = funnel.run_manual(1, p, peps, seqs, job, warns)
         nmp, mix, pri, iedb, mhcf, ctl, chop = (base if k in ran else None for k in ("netmhcpan", "mixmhcpred", "prime", "iedb_imm", "mhcflurry", "netctlpan", "netchop"))
@@ -257,7 +259,12 @@ def run(params, job):
                     raise RuntimeError("NetMHCpan returned no results (see the log).")
                 res["Allele"] = [allele_lib.canonical(a) for a in res["Allele"]]
                 return res
-            nmp = try_model("NetMHCpan", "netmhcpan", _nmp, job, warns, failed)
+            nmp = try_model("NetMHCpan", "netmhcpan", _nmp, job, warns, failed,
+                            memo=runstore.fingerprint(
+                                "netmhcpan", uniq, [allele_lib.netmhcpan_name(a) for a in nm_ok],
+                                {"nmp": {k: v for k, v in sorted(p["nmp"].items())
+                                         if isinstance(v, (str, int, float, bool, type(None)))}},
+                                "netmhcpan"))
             if nmp is None:
                 m["netmhcpan"] = False
             else:
@@ -266,7 +273,8 @@ def run(params, job):
         # ---- 2. MixMHCpred and PRIME (fast, every pair) ----------------------------------------------
         mix = pri = None
         if m["mixmhcpred"]:
-            got = try_model("MixMHCpred", "mixmhcpred", lambda: mx.predict(uniq, p["alleles"], job=job), job, warns, failed)
+            got = try_model("MixMHCpred", "mixmhcpred", lambda: mx.predict(uniq, p["alleles"], job=job), job, warns, failed,
+                            memo=runstore.fingerprint("mixmhcpred", uniq, p["alleles"], None, "mixmhcpred"))
             if got is None:
                 m["mixmhcpred"] = False
             else:
@@ -274,7 +282,8 @@ def run(params, job):
                 warns += n
                 job.finish_stage("mixmhcpred", f"{len(mix):,} predictions")
         if m["prime"]:
-            got = try_model("PRIME", "prime", lambda: pr.predict(uniq, p["alleles"], job=job), job, warns, failed)
+            got = try_model("PRIME", "prime", lambda: pr.predict(uniq, p["alleles"], job=job), job, warns, failed,
+                            memo=runstore.fingerprint("prime", uniq, p["alleles"], None, "prime"))
             if got is None:
                 m["prime"] = False
             else:
@@ -284,7 +293,10 @@ def run(params, job):
 
         iedb = None
         if m["iedb_imm"]:
-            got = try_model("IEDB immunogenicity", "iedb_imm", lambda: ci.predict(uniq, p["alleles"], p["iedb"]["mask_choice"], p["iedb"]["positions"]), job, warns, failed)
+            got = try_model("IEDB immunogenicity", "iedb_imm", lambda: ci.predict(uniq, p["alleles"], p["iedb"]["mask_choice"], p["iedb"]["positions"]), job, warns, failed,
+                            memo=runstore.fingerprint("iedb_imm", uniq, p["alleles"],
+                                                      {"mask": p["iedb"]["mask_choice"],
+                                                       "positions": sorted(p["iedb"]["positions"] or [])}))
             if got is None:
                 m["iedb_imm"] = False
             else:
@@ -293,9 +305,12 @@ def run(params, job):
                 job.finish_stage("iedb_imm", f"{len(iedb):,} scores")
 
         seqs = nm.context_sequences(p["text"], p["mode"])
+        seqdig = runstore.digest(seqs) if seqs else None
         mhcf = ctl = chop = None
         if m["mhcflurry"]:
-            got = try_model("MHCflurry", "mhcflurry", lambda: mf.predict(peps, p["alleles"], sequences=seqs, job=job), job, warns, failed)
+            got = try_model("MHCflurry", "mhcflurry", lambda: mf.predict(peps, p["alleles"], sequences=seqs, job=job), job, warns, failed,
+                            memo=runstore.fingerprint("mhcflurry", peps, p["alleles"],
+                                                      {"seqs": seqdig}, "mhcflurry"))
             if got is None:
                 m["mhcflurry"] = False
             else:
@@ -303,7 +318,10 @@ def run(params, job):
                 warns += n
                 job.finish_stage("mhcflurry", f"{len(mhcf):,} predictions")
         if m["netctlpan"]:
-            got = try_model("NetCTLpan", "netctlpan", lambda: ip.netctlpan(seqs, p["lengths"], p["alleles"], job=job), job, warns, failed)
+            got = try_model("NetCTLpan", "netctlpan", lambda: ip.netctlpan(seqs, p["lengths"], p["alleles"], job=job), job, warns, failed,
+                            memo=runstore.fingerprint("netctlpan", [], p["alleles"],
+                                                      {"seqs": seqdig, "lengths": sorted(p["lengths"] or [])},
+                                                      "iedb_bundle"))
             if got is None:
                 m["netctlpan"] = False
             else:
@@ -311,7 +329,8 @@ def run(params, job):
                 warns += n
                 job.finish_stage("netctlpan", f"{len(ctl):,} scores")
         if m["netchop"]:
-            chop = try_model("NetChop", "netchop", lambda: ip.netchop_cterm(seqs, peps, job=job), job, warns, failed)
+            chop = try_model("NetChop", "netchop", lambda: ip.netchop_cterm(seqs, peps, job=job), job, warns, failed,
+                            memo=runstore.fingerprint("netchop", peps, (), {"seqs": seqdig}, "iedb_bundle"))
             if chop is None:
                 m["netchop"] = False
             else:
@@ -365,7 +384,8 @@ def run(params, job):
                     warns.append(f"BigMHC {model.upper()} had nothing to score (no pair passed the earlier tools, or no human alleles).")
                     continue
                 sc = try_model(f"BigMHC {model.upper()}", f"bigmhc_{model}", lambda: bm.predict_pairs(pairs.rename(columns={"Peptide": "peptide", "Allele": "allele"}),
-                                                                                                         (model,), job=job), job, warns, failed)
+                                                                                                         (model,), job=job), job, warns, failed,
+                               memo=runstore.fingerprint(f"bigmhc_{model}", pairs, (), None, "bigmhc"))
                 if sc is None:
                     m[f"bigmhc_{model}"] = False
                     continue

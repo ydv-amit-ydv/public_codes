@@ -454,7 +454,13 @@ assert any("nothing to score" in x["msg"] for x in d["stages"]), d["stages"]
 r = c.post("/api/pipeline/run", json={**params, "chain": False, "alleles": ["HLA-A*02:01", "HLA-B*07:02"]})
 d = wait_job(r.get_json()["id"]); assert d["state"] == "done" and not d["summary"]["chained"], d
 
-# cancel kills the running NetMHCpan process promptly
+# cancel kills the running NetMHCpan process promptly.
+# The store has to be emptied first: the runs above already answered this exact question,
+# so NetMHCpan would be handed its stored result and finish before there was anything to
+# cancel. (STUB_SLEEP is an environment variable, and the fingerprint covers inputs,
+# settings and the installed tool - not the environment a tool happens to run in.)
+from common import runstore as _rs                                     # noqa: E402
+_rs.clear()
 os.environ["STUB_SLEEP"] = "40"
 r = c.post("/api/pipeline/run", json={**params, "models": {"netmhcpan": True}})
 jid = r.get_json()["id"]; time.sleep(1.5)
@@ -1781,5 +1787,78 @@ for _n, _var in (("ellipro", "IMMUNOFORGE_ELLIPRO_JAR"), ("discotope", "DISCOTOP
         assert _var in _d, f"the {_n} card does not say to set ${_var}: {_d}"
 
 print("structure sub-arm ok: ElliPro and DiscoTope have cards that say what is missing")
+
+# ---- a model that fails does not cost you the models that worked --------------------
+# The ask: when one model breaks, or a run is stopped, the finished work must survive and
+# the next run must only do what is actually missing - "the results can also be upgraded".
+# Each model's output is stored under a fingerprint of its inputs (common/runstore.py) at
+# the single point every model passes through (guard.try_model).
+from common import runstore as _runstore                              # noqa: E402
+import guard as _guard                                               # noqa: E402
+
+class _FakeJob:
+    def __init__(self): self.lines = []
+    def log(self, m): self.lines.append(m)
+    def finish_stage(self, *a, **k): pass
+    def check(self): pass
+
+_runstore.clear()
+_calls = []
+_df = pd.DataFrame({"Peptide": ["SIINFEKL"], "Score": [0.75]})
+
+def _model():
+    _calls.append(1)
+    return _df
+
+_fp = _runstore.fingerprint("demo", ["SIINFEKL"], ["HLA-A*02:01"])
+_w, _f = [], []
+_j = _FakeJob()
+_r1 = _guard.try_model("Demo", "demo", _model, _j, _w, _f, memo=_fp)
+assert _r1 is not None and len(_calls) == 1, _calls
+# second run, same question: the model is not run again and the numbers are identical
+_j2 = _FakeJob()
+_r2 = _guard.try_model("Demo", "demo", _model, _j2, _w, _f, memo=_fp)
+assert len(_calls) == 1, f"the model ran again instead of being reused: {_calls}"
+assert _r2.equals(_r1), "the reused result is not the one that was stored"
+assert any("reusing" in l for l in _j2.lines), _j2.lines
+
+# a FAILURE is never stored: a tool broken on Tuesday must get its chance on Wednesday
+def _broken():
+    _calls.append("x")
+    raise RuntimeError("NN-align returned nothing")
+
+_bfp = _runstore.fingerprint("broken", ["SIINFEKL"], [])
+_w2, _f2 = [], []
+assert _guard.try_model("Broken", "broken", _broken, _FakeJob(), _w2, _f2, memo=_bfp) is None
+assert _f2 == ["Broken"] and _w2, (_f2, _w2)
+assert _guard.try_model("Broken", "broken", _broken, _FakeJob(), _w2, _f2, memo=_bfp) is None
+assert _calls.count("x") == 2, "a failure was stored and the tool never got a second chance"
+# ...and the model that DID work is still there, which is the whole point
+assert _guard.try_model("Demo", "demo", _model, _FakeJob(), [], [], memo=_fp).equals(_df)
+assert len(_calls) == 3, _calls
+
+# different inputs must never collide
+_other = _runstore.fingerprint("demo", ["GILGFVFTL"], ["HLA-A*02:01"])
+assert _other != _fp
+assert _runstore.get(_other) is None, "a different peptide was handed another peptide's result"
+
+# (frame, warnings) pairs survive the round trip, warnings included
+_pfp = _runstore.fingerprint("pair", ["SIINFEKL"], [], {"k": 1})
+_guard.try_model("Pair", "pair", lambda: (_df, ["a warning"]), _FakeJob(), [], [], memo=_pfp)
+_got = _guard.try_model("Pair", "pair", lambda: (_df, ["a warning"]), _FakeJob(), [], [], memo=_pfp)
+assert isinstance(_got, tuple) and _got[0].equals(_df) and _got[1] == ["a warning"], _got
+
+# switching it off brings back the old behaviour exactly
+_cfg = config.load()
+config.save_text(json.dumps({**_cfg, "performance": {**_cfg.get("performance", {}), "cache": 0}}))
+try:
+    _n = len(_calls)
+    _guard.try_model("Demo", "demo", _model, _FakeJob(), [], [], memo=_fp)
+    assert len(_calls) == _n + 1, "the store was used even with caching switched off"
+finally:
+    config.save_text(json.dumps(_cfg))
+_runstore.clear()
+
+print("partial results ok: a reused model is not re-run, a failure is, and nothing collides")
 
 print("all tests passed")
