@@ -119,7 +119,9 @@ def netmhcpan_data(home):
     if os.path.isdir(want):
         return False, f"{want} has no `version` file - the data tarball is only partly unpacked"
     return False, (f"{want} is not there. The data is a separate download on the DTU page "
-                   f"(data.tar.gz); unpack it inside {os.path.join(home, 'Linux_x86_64')}")
+                   "(data.tar.gz). Install it with `bash install_tools.sh --archive "
+                   "netmhcpan-data=<data.tar.gz>`, or unpack it yourself inside "
+                   f"{os.path.join(home, 'Linux_x86_64')}")
 
 
 def find_bigmhc(root):

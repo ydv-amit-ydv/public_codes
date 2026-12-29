@@ -188,10 +188,13 @@ if [ "$SETUP" = force ] || { [ "$SETUP" = auto ] && [ ! -f "$STAMP" ]; }; then
     [ -z "$DRY" ] && date -u +"%Y-%m-%dT%H:%M:%SZ" > "$STAMP"
   fi
   if [ -z "$DRY" ] && ! find "$MODELS" -maxdepth 4 -name netMHCpan -print -quit 2>/dev/null | grep -q .; then
-    say "One thing left for you, by hand"
-    echo "    NetMHCpan 4.2 needs DTU's licence form, so it cannot be downloaded by a script:"
+    say "One thing left for you"
+    echo "    NetMHCpan 4.2 needs DTU's licence form, so no script may download it:"
     echo "      https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/  (choose Linux)"
-    echo "    Extract it anywhere under $MODELS and the engine finds it. Everything else is ready."
+    echo "    They send two files. Installing them is this, and nothing else:"
+    echo "      bash install_tools.sh --dir \"$MODELS\" \\"
+    echo "        --archive ~/Downloads/netMHCpan-4.2*.Linux.tar.gz --archive ~/Downloads/data.tar.gz"
+    echo "    Everything else is ready."
   fi
 fi
 

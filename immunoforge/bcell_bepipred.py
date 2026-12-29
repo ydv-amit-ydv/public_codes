@@ -85,6 +85,13 @@ ACCEPTED = set("LAGVSERTIDPKQNFYMHWCXBUZO.-")
 PRED_MODES = ("vt_pred", "mjv_pred")
 
 BEPIPRED_ENV = "IMMUNOFORGE_BEPIPRED_DIR"
+PYTHON_ENV = "IMMUNOFORGE_BEPIPRED_PYTHON"
+
+#: Folder name `install_tools.sh` unpacks the checkout into, under the models
+#: directory. Looked for there first, so an install done by the installer needs
+#: no configuration at all.
+INSTALLED_AS = "BepiPred-3.0"
+
 BEPIPRED_CANDIDATES = (
     "~/bcell-tools/bp3/repo",
     "~/BepiPred-3.0",
@@ -93,6 +100,23 @@ BEPIPRED_CANDIDATES = (
 )
 
 _CLI = "bepipred3_CLI.py"
+
+
+def _models_roots() -> List[str]:
+    """The folders the rest of the engine searches for its predictors.
+
+    The same three `discover.models_dir` uses, worked out here rather than
+    imported: this module has to stay usable on its own, and a missing engine
+    package must not turn into a missing predictor.
+    """
+    roots = []
+    env = os.environ.get("ENGINE_MODELS_DIR", "").strip()
+    if env:
+        roots.append(env)
+    here = os.path.dirname(os.path.abspath(__file__))
+    roots.append(os.path.dirname(here))              # discover.py's own default
+    roots.append("~/local_engines")                  # install_tools.sh's default --dir
+    return roots
 
 
 @dataclass
@@ -118,6 +142,7 @@ def locate_bepipred(path: Optional[str] = None) -> ToolStatus:
         env = os.environ.get(BEPIPRED_ENV, "").strip()
         if env:
             cands.append(env)
+        cands.extend(os.path.join(r, INSTALLED_AS) for r in _models_roots())
         cands.extend(BEPIPRED_CANDIDATES)
 
     for cand in cands:
@@ -127,10 +152,39 @@ def locate_bepipred(path: Optional[str] = None) -> ToolStatus:
 
     return ToolStatus(
         "bepipred", False,
-        "BepiPred-3.0 not found. Clone UberClifford/BepiPred-3.0 and set "
-        f"${BEPIPRED_ENV} to the checkout directory (the one containing "
-        f"{_CLI}), or set its path in Settings.",
+        "BepiPred-3.0 not found. Install it with "
+        "`bash install_tools.sh --only bepipred`, which puts it where this looks, "
+        f"or clone UberClifford/BepiPred-3.0 yourself and set ${BEPIPRED_ENV} to "
+        f"the checkout directory (the one containing {_CLI}), or set its path in "
+        "Settings.",
     )
+
+
+def bepipred_python(path: Optional[str] = None,
+                    python_exe: Optional[str] = None) -> str:
+    """The interpreter to run BepiPred with.
+
+    BepiPred needs torch, fair-esm and plotly, which the engine itself has no
+    reason to carry, so it normally lives in an environment of its own and is
+    driven as a subprocess. That environment is found the same way every other
+    tool's is: Settings first, then ``IMMUNOFORGE_BEPIPRED_PYTHON``, then a
+    virtualenv beside the checkout (what ``install_tools.sh --venv`` leaves
+    there), then a conda environment named for the tool (what it makes by
+    default), and the engine's own interpreter last. Each candidate is tried by
+    importing the packages, so a half-built environment is passed over instead
+    of being used and failing mid-run.
+    """
+    if python_exe:
+        return os.path.expanduser(python_exe)
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        from common import discover                            # noqa: PLC0415
+    except Exception:                                          # noqa: BLE001
+        return sys.executable
+    found = discover.find_env_python(path or "", PYTHON_ENV, list(REQUIRES), "bepipred")
+    return found or sys.executable
 
 
 def bepipred_status(path: Optional[str] = None,
@@ -139,7 +193,7 @@ def bepipred_status(path: Optional[str] = None,
     st = locate_bepipred(path)
     if not st.available:
         return st
-    exe = python_exe or sys.executable
+    exe = bepipred_python(st.path, python_exe)
     if not shutil.which(exe) and not os.path.isfile(exe):
         return ToolStatus("bepipred", False,
                           f"interpreter not found: {exe}", st.path)
@@ -325,7 +379,7 @@ def run_bepipred(seqs: Dict[str, str], workdir: str,
     out_dir = os.path.join(workdir, "bp3_out")
     back = write_fasta(good, fa)
 
-    exe = python_exe or sys.executable
+    exe = bepipred_python(st.path, python_exe)
     cmd = [exe, os.path.join(st.path, _CLI), "-i", fa, "-o", out_dir, "-pred", pred,
            "-esm_dir", esm_dir or os.path.join(workdir, "esm_encodings")]
     env = dict(os.environ)

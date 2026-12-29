@@ -261,11 +261,61 @@ into `~/local_engines`:
 | `tlimmuno2` | TLimmuno2 (TensorFlow 2.15) | II |
 
 Useful flags: `--dry-run` (print, change nothing), `--only bigmhc,tlimmuno2`,
-`--dir /other/path`, `--venv` (virtualenvs instead of conda), `--iedb` (also §6.2 and §6.3).
-Re-running skips whatever is already there, so it is safe after a failure.
+`--dir /other/path`, `--venv` (virtualenvs instead of conda), `--iedb` (also §6.2 and §6.3),
+`--archive FILE` and `--from DIR` (§5.0). Re-running skips whatever is already there, so it
+is safe after a failure.
 
 All seven are free for academic use. The three Gfeller lab tools require a licence from the
 Ludwig Institute for for-profit use — see each repository's README.
+
+### 5.0 When a download will not work: `--archive`
+
+Two different things send you to a browser, and both end the same way — a file sitting in
+your Downloads folder that the installer can take from there.
+
+**A host your network cannot reach.** This is not hypothetical: on one install
+`mixmhc2pred.unil.ch` simply never answered, and because curl's *own* connect timeout is
+five minutes and `--retry` repeats it, the step sat there for a quarter of an hour looking
+hung before failing:
+
+```
+curl: (28) Connection timed out after 300383 milliseconds
+curl: (28) Connection timed out after 300585 milliseconds
+curl: (28) Connection timed out after 300552 milliseconds
+```
+
+Downloads now give up after 25 seconds of silence and tell you which file to fetch by hand.
+
+**A licence form.** NetMHCpan and NetMHCIIpan are DTU's, and you must accept their terms
+yourself; no script may ever fetch those two (§6.1, §6.3).
+
+Either way:
+
+```bash
+bash install_tools.sh --archive ~/Downloads/netMHCpan-4.2dstatic.Linux.tar.gz \
+                      --archive ~/Downloads/data.tar.gz
+```
+
+Everything after the download is done for you: where it goes, unpacking it, the execute bits
+a copy off a Windows drive loses, the data folder DTU's readme puts one level too high, and
+the environment. `--archive` is repeatable, and `--from ~/Downloads` installs every file in a
+folder that the script recognises, leaving the rest of the folder alone.
+
+| What you downloaded | Recognised as |
+|---|---|
+| `netMHCpan-4.2*.Linux.tar.gz` | the class I program (§6.1) |
+| `netMHCIIpan-4.3*.Linux.tar.gz` | a DTU class II standalone, if you have one — the engine normally gets NetMHCIIpan from the IEDB bundle instead (§6.3) |
+| `data.tar.gz` | whichever of those two it belongs to |
+| `PWMdef_Human.zip`, `PWMdef_Mouse.zip` | MixMHC2pred's allele definitions (§5.3) |
+| `IEDB_NG_TC1-*.tar.gz` | the IEDB class I bundle (§6.2) |
+| `IEDB_NG_TC2-*.tar.gz` | the IEDB class II bundle (§6.3) |
+| `BepiPred-3.0*.zip` | the B-cell sequence predictor (§9a) |
+
+Files are recognised by name. If a name has been changed, say what it is:
+`--archive netmhcpan-data=/path/to/whatever.tar.gz`. Anything it does not recognise is
+reported and **nothing is installed** — a mistyped path stops the run immediately rather
+than surfacing twenty minutes into it. An archive holding a path that would write outside
+the folder it unpacks into is refused outright, before it is unpacked.
 
 The rest of this section is what the script does, if you would rather do it by hand or need
 to repair one tool.
@@ -401,23 +451,36 @@ an IEDB website export (maximum difference 0.0).
 
 ### 6.1 NetMHCpan 4.2 — class I binding affinity and eluted ligand
 
-DTU academic-licence software: you must accept the licence on their site, so this step
-cannot be scripted and `install_tools.sh` leaves it out.
+DTU academic-licence software. The **download** cannot be scripted — you must accept the
+licence on their site — but the install can be, and is.
 
 1. Go to <https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/> and request the
-   **Linux** version. You receive the software tarball and a link to the data tarball.
-2. Extract both into `~/local_engines/netmhc/` and follow the `netMHCpan-4.2.readme`
-   inside, which tells you to unpack the data file in the same folder.
+   **Linux** version. You receive two files: the software tarball and the data tarball.
+2. Hand both to the installer:
+
+```bash
+cd ~/public_codes/immunoforge
+bash install_tools.sh --archive ~/Downloads/netMHCpan-4.2dstatic.Linux.tar.gz \
+                      --archive ~/Downloads/data.tar.gz
+```
+
+Under WSL, downloading in Windows and pointing at `/mnt/c/Users/<you>/Downloads/...` is
+fine — reading a tarball off `/mnt/c` once costs nothing; it is only the *installed* tools
+that must not live there. The installer unpacks into `~/local_engines/netmhc/`, sets the
+execute bits back (a copy off a Windows drive loses all of them), links the version-named
+binary to the bare name the script asks for, and puts the data where 4.2 actually reads it.
+Re-running leaves an install that is already there alone.
+
+If you would rather do it by hand, it is two `tar` commands:
 
 ```bash
 mkdir -p ~/local_engines/netmhc && cd ~/local_engines/netmhc
-tar -xzf /mnt/c/Users/<you>/Downloads/netMHCpan-4.2b.Linux.tar.gz    # reading from Windows is fine
-cd netMHCpan-4.2 && tar -xzf /mnt/c/Users/<you>/Downloads/data.tar.gz
+tar -xzf ~/Downloads/netMHCpan-4.2dstatic.Linux.tar.gz
+cd netMHCpan-4.2 && tar -xzf ~/Downloads/data.tar.gz
 ```
 
-(Downloading in Windows and extracting *into* the Linux filesystem is the easy route under
-WSL. Reading a tarball off `/mnt/c` once is fine — it is only the *installed* tools that
-must not live there.)
+— and then the rest of this section is the list of things that go wrong next, every one of
+which the installer does for you.
 
 **You do not need to edit the script.** DTU's `netMHCpan` ships with a placeholder `NMHOME`;
 rather than modify your copy, the engine runs a patched copy from its scratch directory
@@ -487,6 +550,10 @@ mv ng_tc1-v0.2-beta tc1        # NetCTL refuses a path over 77 characters
 cd tc1 && uv sync && ./configure
 ```
 
+Or, if `downloads.iedb.org` is slow or unreachable from here, download it anywhere and
+`bash install_tools.sh --archive ~/Downloads/IEDB_NG_TC1-v0.2-beta.tar.gz` — the short
+rename, `uv sync` and `./configure` are then done for you.
+
 Check the `README` in that downloads folder for the current file name if this one is gone.
 Needs `tcsh` and `gawk`.
 
@@ -509,6 +576,9 @@ tar -xzf IEDB_NG_TC2-v0.2.3-beta.tar.gz
 mv ng_tc2-v0.2.3-beta tc2      # keep the path short here too
 cd tc2 && uv sync
 ```
+
+Or hand the downloaded file over:
+`bash install_tools.sh --archive ~/Downloads/IEDB_NG_TC2-v0.2.3-beta.tar.gz`.
 
 Needs `tcsh`, `gawk`, `perl` and `r-base-core`.
 
@@ -622,6 +692,24 @@ The zip contains a `PWMdef_Human/` folder, but the engine needs the `.txt` files
 in `PWMdef/`. Unzip with `-j` (junk paths). An install made before this was fixed is repaired
 in place by `bash start.sh --redo-setup` — it flattens the folder instead of downloading again.
 
+### 8.1c-ii The PWMdef download times out, or any download does
+
+```
+curl: (28) Connection timed out after 300383 milliseconds
+```
+
+The host is not answering from your network. Downloads give up after 25 seconds now rather
+than curl's own five minutes, and name the file to fetch by hand. Get it anywhere that can
+reach the host and install it from disk — §5.0:
+
+```bash
+bash install_tools.sh --archive ~/Downloads/PWMdef_Human.zip
+```
+
+The engine needs only `PWMdef_Human.zip` to score human alleles; the Mouse one is optional.
+Raise the limits with `FETCH_CONNECT=60 FETCH_MAX_TIME=7200 bash install_tools.sh` if your
+line is simply very slow rather than blocked.
+
 ### 8.1d "Could not find a version that satisfies the requirement pandas"
 
 Seen while building the BigMHC or ImmuScope environment. `--index-url` *replaces* PyPI, so a
@@ -724,30 +812,47 @@ sequence sub-arm's learned predictor and is optional: it is academic-use-only
 and pulls a ~2.5 GB ESM-2 model, so it is discovered rather than bundled. The
 B-cell arm works without it.
 
+The installer does all of it:
+
 ```bash
-git clone https://github.com/UberClifford/BepiPred-3.0.git ~/bcell-tools/bp3/repo
+cd ~/public_codes/immunoforge
+bash install_tools.sh --only bepipred
 ```
 
-Its pinned 2022 requirements do not build on current Python. Install the
-dependencies it actually needs instead — any recent versions work:
+That clones it into `~/local_engines/BepiPred-3.0`, builds it an environment
+with the five packages it actually needs, and leaves it where the engine looks
+— **nothing to configure.** (If you already downloaded the repository as a zip:
+`--archive ~/Downloads/BepiPred-3.0-main.zip`.)
+
+By hand it is a clone and five packages:
 
 ```bash
+git clone https://github.com/UberClifford/BepiPred-3.0.git ~/bcell-tools/bp3/repo
 pip install fair-esm torch pandas numpy plotly
 ```
 
-`plotly` is not optional: BepiPred's CLI imports its plotting module
-unconditionally, even when no figure is asked for, and without it the run fails
-at its first call.
+Its own pinned 2022 requirements do not build on a current Python; any recent
+versions of those five work. `plotly` is not optional: BepiPred's CLI imports
+its plotting module unconditionally, even when no figure is asked for, and
+without it the run fails at its first call.
 
-Then point the engine at it, either with an environment variable:
+A clone of your own is found by environment variable:
 
 ```bash
 export IMMUNOFORGE_BEPIPRED_DIR=~/bcell-tools/bp3/repo
 ```
 
-or in **Settings → bepipred → dir**. If its dependencies live in a different
-environment from the engine's, set **bepipred → python** to that interpreter;
-the adapter runs it as a subprocess, so the two never have to share a venv.
+or in **Settings → bepipred → dir**. Without either, these are searched in
+order: `$ENGINE_MODELS_DIR/BepiPred-3.0`, `~/local_engines/BepiPred-3.0`,
+`~/bcell-tools/bp3/repo`, `~/BepiPred-3.0`, `/opt/BepiPred-3.0`.
+
+Its dependencies almost never live in the engine's own environment, and they do
+not have to: the adapter runs BepiPred as a subprocess. The interpreter is
+found the same way — **Settings → bepipred → python** first, then
+`$IMMUNOFORGE_BEPIPRED_PYTHON`, then a `.venv` beside the checkout, then a conda
+environment named `bepipred`, then the engine's own. Each candidate is tried by
+importing the five packages, so a half-built environment is passed over rather
+than used and failing mid-run.
 
 Check it is found:
 

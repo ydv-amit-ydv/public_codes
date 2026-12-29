@@ -53,8 +53,15 @@ def _auto(m, key):
 def health_netmhcpan(deep):
     m = config.model("netmhcpan")
     script = netmhcpan_app.netmhc_path()
+    # The one card a new install is most likely to see red, so it carries the whole
+    # remedy rather than a pointer to it: DTU's download is a licence form, but the
+    # install is one command once the two files are on disk (INSTALL.md 6.1).
+    missing = (f"not found under {config.search_root()}. DTU must send you the tarball "
+               "themselves (services.healthtech.dtu.dk/services/NetMHCpan-4.2/, choose "
+               "Linux); then install both files it comes with: bash install_tools.sh "
+               "--archive <netMHCpan-4.2*.Linux.tar.gz> --archive <data.tar.gz>")
     checks = [_check("install dir", os.path.isdir(m.get("home") or ""),
-                     (m.get("home") or f"not found under {config.search_root()}") + _auto(m, "home"))]
+                     (m.get("home") or missing) + _auto(m, "home"))]
     checks.append(_check("netMHCpan script executable", os.access(script, os.X_OK), script))
     if not checks[-1]["ok"]:
         return checks

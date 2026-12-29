@@ -271,8 +271,10 @@ that uses it says so.
 
 The four scales are fixed arithmetic over a sliding window. **BepiPred-3.0** is the other kind of
 evidence — ESM-2 650M embeddings behind a trained ensemble — and it is the current state of the art
-for linear B-cell epitopes from sequence alone. It is optional and discovered rather than bundled
-(academic-use-only, ~2.5 GB of weights); see `INSTALL.md` §9a.
+for linear B-cell epitopes from sequence alone. It is optional and discovered rather than
+bundled (academic-use-only, ~2.5 GB of weights), but installing it is one command —
+`bash install_tools.sh --only bepipred`, which leaves it where the engine looks with nothing
+to configure. See `INSTALL.md` §9a.
 
 It belongs to the **sequence** sub-arm, beside the scales, not beside ElliPro and DiscoTope. It needs
 no coordinates, it reads the same pasted protein, and it answers the scales' question. So its vote
@@ -554,10 +556,18 @@ cd public_codes/immunoforge && bash start.sh
 
 The first run installs the system packages, the engine's environment and every predictor that
 does not need a licence form, then opens <http://localhost:5000>. Later runs just open it.
-**NetMHCpan 4.2** is the one you fetch yourself (DTU licence form); extract it under
-`~/local_engines` and it is found. Everything else works without it.
+**NetMHCpan 4.2** is the one you *download* yourself, because DTU make you accept their
+licence form; installing it is still one command. They send two files:
 
-See [`INSTALL.md`](INSTALL.md) for the options, the per-tool steps and the troubleshooting.
+```bash
+bash install_tools.sh --archive ~/Downloads/netMHCpan-4.2*.Linux.tar.gz \
+                      --archive ~/Downloads/data.tar.gz
+```
+
+Everything else works without it. `--archive` takes any file you had to fetch by hand — it is
+also the way past a download host your network cannot reach — and `--from ~/Downloads` takes
+every such file at once. See [`INSTALL.md`](INSTALL.md) §5.0 for the list it recognises, and
+the rest of that page for the options, the per-tool steps and the troubleshooting.
 
 ```
 ~/local_engines/        <- the predictors (ENGINE_MODELS_DIR)

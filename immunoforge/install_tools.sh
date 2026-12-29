@@ -11,19 +11,35 @@
 # and, with --iedb, IEDB's two next-generation standalones (NetCTLpan/NetChop and
 # NetMHCIIpan/CD4episcore; about 2.4 GB together).
 #
-# NetMHCpan 4.2 is NOT installed here: DTU require you to accept their licence on their
-# own site, so it cannot be scripted. See INSTALL.md section 6.1.
+# NetMHCpan 4.2 cannot be DOWNLOADED here: DTU require you to accept their licence on
+# their own site, so no script can fetch it. Once you have the tarball, this script does
+# install it:
+#
+#   bash install_tools.sh --archive ~/Downloads/netMHCpan-4.2dstatic.Linux.tar.gz \
+#                         --archive ~/Downloads/data.tar.gz
+#
+# --archive takes any file you had to download by hand and puts it where the engine looks,
+# with the unpacking, the execute bits and the data folder done for you. See INSTALL.md 6.1.
 #
 # Every step is skipped when its result is already there, so re-running is safe.
 # Tested on Ubuntu under WSL2. INSTALL.md section 2.2 lists the apt packages.
 #
 # Usage:
 #   bash install_tools.sh [--dir DIR] [--iedb] [--only NAME,NAME] [--venv] [--dry-run]
+#                         [--archive FILE] [--from DIR]
 #
 #   --dir DIR      where the tool folders go (default ~/local_engines)
 #   --iedb         also download the two IEDB bundles (large)
 #   --only LIST    install only these, comma separated:
-#                  mixmhcpred,prime,mixmhc2pred,bigmhc,mhcflurry,immuscope,tlimmuno2,screen,iedb1,iedb2
+#                  mixmhcpred,prime,mixmhc2pred,bigmhc,mhcflurry,immuscope,tlimmuno2,
+#                  bepipred,screen,netmhcpan,netmhciipan,iedb1,iedb2
+#   --archive FILE install from a file you already downloaded, instead of fetching it.
+#                  Repeatable. The file is recognised by its name; to say so yourself,
+#                  write --archive KIND=FILE with KIND one of
+#                  netmhcpan, netmhcpan-data, netmhciipan, netmhciipan-data,
+#                  pwmdef, iedb1, iedb2, bepipred.
+#   --from DIR     take every archive this script recognises out of DIR (your Downloads
+#                  folder, say) and install each one. Nothing else in DIR is touched.
 #   --venv         use python3 -m venv instead of conda
 #   --dry-run      print what would happen, change nothing
 
@@ -33,6 +49,8 @@ DIR="$HOME/local_engines"
 WANT_IEDB=0
 ONLY=""
 DRY=0
+ARCHIVES=()
+FROM=""
 FORCE_VENV=0
 PY="${PYTHON:-python3}"
 TORCH_CPU="https://download.pytorch.org/whl/cpu"
@@ -42,6 +60,8 @@ while [ $# -gt 0 ]; do
     --dir)     DIR="${2:?--dir needs a path}"; shift 2 ;;
     --iedb)    WANT_IEDB=1; shift ;;
     --only)    ONLY="${2:?--only needs a list}"; shift 2 ;;
+    --archive) ARCHIVES+=("${2:?--archive needs a file}"); shift 2 ;;
+    --from)    FROM="${2:?--from needs a directory}"; shift 2 ;;
     --venv)    FORCE_VENV=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$0"; exit 0 ;;
@@ -157,8 +177,23 @@ clone() {                                      # clone <url> <target>
   run "git clone --depth 1 '$1' '$2'"
 }
 
+# curl's OWN default connect timeout is 300 seconds, and --retry repeats it, so a host
+# that silently drops packets costs a quarter of an hour per file and the step looks hung.
+# That is exactly what mixmhc2pred.unil.ch did on one install. 25 seconds is generous for a
+# handshake; --max-time is for the whole transfer and has to allow for a slow line and a
+# 150 MB file, so it is an hour by default and can be raised with FETCH_MAX_TIME.
+FETCH_CONNECT="${FETCH_CONNECT:-25}"
+FETCH_MAX_TIME="${FETCH_MAX_TIME:-3600}"
+
 fetch() {                                      # fetch <url> <output file>
-  run "curl -fsSL --retry 3 -o '$2' '$1'"
+  if run "curl -fSL --retry 2 --retry-connrefused --connect-timeout $FETCH_CONNECT --max-time $FETCH_MAX_TIME -o '$2' '$1'"; then
+    return 0
+  fi
+  info "could not download $1"
+  info "  If this host is unreachable from your network, fetch the file on any machine that"
+  info "  can see it and install it from disk:"
+  info "      bash install_tools.sh --archive /path/to/$(basename "$1")"
+  return 1
 }
 
 wanted() {                                     # wanted <name>
@@ -166,7 +201,11 @@ wanted() {                                     # wanted <name>
     case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac
   fi
   case "$1" in
-    iedb1|iedb2) [ "$WANT_IEDB" = 1 ] ;;       # large: only with --iedb
+    iedb1)       [ "$WANT_IEDB" = 1 ] || [ -n "$AR_IEDB1" ] ;;   # large: only with --iedb,
+    iedb2)       [ "$WANT_IEDB" = 1 ] || [ -n "$AR_IEDB2" ] ;;   # or when you hand us the file
+    # Nothing to do for these unless you supply the archive, so they are not failures.
+    netmhcpan)   [ -n "$AR_NETMHCPAN"   ] || [ -n "$AR_NETMHCPAN_DATA"   ] ;;
+    netmhciipan) [ -n "$AR_NETMHCIIPAN" ] || [ -n "$AR_NETMHCIIPAN_DATA" ] ;;
     *) return 0 ;;
   esac
 }
@@ -176,6 +215,263 @@ step() {                                       # step <name> <label> <function>
   say "$2"
   if "$3"; then DONE+=("$1"); else FAILED+=("$1"); info "FAILED: $1"; fi
 }
+
+# ---------------------------------------------------------------- archives you downloaded
+#
+# Two different things send you to the browser. NetMHCpan and NetMHCIIpan are behind DTU's
+# licence form, so no script may ever fetch them. And any of the open downloads can be
+# unreachable from a particular network - mixmhc2pred.unil.ch simply never answered on one
+# install, and curl sat there for a quarter of an hour per file.
+#
+# Either way you end up with a file on disk, and --archive takes it from there: where it
+# goes, unpacking it, the execute bits, the data folder, the environment. The file is
+# recognised by its name, or you can say what it is with --archive KIND=FILE.
+
+AR_NETMHCPAN=""; AR_NETMHCPAN_DATA=""
+AR_NETMHCIIPAN=""; AR_NETMHCIIPAN_DATA=""
+AR_IEDB1=""; AR_IEDB2=""; AR_BEPIPRED=""
+AR_PWMDEF=()
+AR_BAD=0
+AR_DTU_DATA=""                                 # a bare data.tar.gz: whose, is decided below
+AR_KINDS="netmhcpan netmhcpan-data netmhciipan netmhciipan-data dtu-data pwmdef iedb1 iedb2 bepipred"
+
+# What a file is, from its name. Note that "netMHCpan-4.2dstatic" does NOT contain "-data":
+# the data archives are matched on that separator for exactly this reason.
+ar_kind() {                                    # ar_kind <file name>  -> kind, or nothing
+  local b
+  b="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  case "$b" in
+    *zone.identifier*)                            echo "" ;;
+    netmhcpan*-data*|netmhcpan*_data*)            echo netmhcpan-data ;;
+    netmhciipan*-data*|netmhciipan*_data*)        echo netmhciipan-data ;;
+    netmhcpan*.tar.gz|netmhcpan*.tgz)             echo netmhcpan ;;
+    netmhciipan*.tar.gz|netmhciipan*.tgz)         echo netmhciipan ;;
+    data.tar.gz|data.tgz|data-*.tar.gz)           echo dtu-data ;;
+    *pwmdef*.zip)                                 echo pwmdef ;;
+    *ng_tc1*|*ng-tc1*)                            echo iedb1 ;;
+    *ng_tc2*|*ng-tc2*)                            echo iedb2 ;;
+    *bepipred*)                                   echo bepipred ;;
+    *)                                            echo "" ;;
+  esac
+}
+
+# A downloaded archive is data somebody else wrote. tar drops a leading "/" but will happily
+# write through "../", so a member that climbs out of the folder we unpack into is refused
+# rather than trusted.
+ar_safe() {                                    # ar_safe <file>
+  local f="$1" names
+  case "$f" in
+    *.zip) need unzip unzip || return 1
+           names="$(unzip -Z1 "$f" 2>/dev/null)" ;;
+    *)     names="$(tar -tzf "$f" 2>/dev/null)" ;;
+  esac
+  if [ -z "$names" ]; then
+    info "cannot read $f as an archive: an incomplete download, or not the file you meant"
+    return 1
+  fi
+  if printf '%s\n' "$names" | grep -qE '^/|(^|/)\.\.(/|$)'; then
+    info "refusing $f: it holds paths that climb out of the folder it would unpack into"
+    return 1
+  fi
+  return 0
+}
+
+ar_add() {                                     # ar_add <kind> <file>
+  case "$1" in
+    netmhcpan)        AR_NETMHCPAN="$2" ;;
+    netmhcpan-data)   AR_NETMHCPAN_DATA="$2" ;;
+    netmhciipan)      AR_NETMHCIIPAN="$2" ;;
+    netmhciipan-data) AR_NETMHCIIPAN_DATA="$2" ;;
+    dtu-data)         AR_DTU_DATA="$2"; return 0 ;;   # named below, once we know whose it is
+    pwmdef)           AR_PWMDEF+=("$2") ;;
+    iedb1)            AR_IEDB1="$2" ;;
+    iedb2)            AR_IEDB2="$2" ;;
+    bepipred)         AR_BEPIPRED="$2" ;;
+    *) return 1 ;;
+  esac
+  info "$(basename "$2")  ->  $1"
+  return 0
+}
+
+# Sort every --archive and --from file into the variables the steps read.
+ar_collect() {
+  local a k f p found=0
+  if [ -n "$FROM" ]; then
+    FROM="${FROM/#\~/$HOME}"
+    if [ ! -d "$FROM" ]; then
+      info "--from: not a directory: $FROM"; AR_BAD=1; return 1
+    fi
+    while IFS= read -r f; do
+      k="$(ar_kind "$(basename "$f")")"
+      [ -n "$k" ] && { ARCHIVES+=("$k=$f"); found=$((found + 1)); }
+    done < <(find "$FROM" -maxdepth 1 -type f \
+               \( -name '*.tar.gz' -o -name '*.tgz' -o -name '*.zip' \) 2>/dev/null | sort)
+    info "$FROM: $found file(s) this script recognises"
+  fi
+  [ ${#ARCHIVES[@]} -gt 0 ] || return 0
+  say "Archives you downloaded yourself"
+  for a in "${ARCHIVES[@]}"; do
+    k=""; f="$a"
+    # KIND=FILE, but only when the part before the "=" really is a kind: a path may
+    # contain one, and a Windows path brought over by hand certainly may.
+    case "$a" in
+      *=*) p="${a%%=*}"
+           case " $AR_KINDS " in *" $p "*) k="$p"; f="${a#*=}" ;; esac ;;
+    esac
+    f="${f/#\~/$HOME}"
+    if [ ! -f "$f" ]; then
+      info "no such file: $f"; AR_BAD=1; continue
+    fi
+    [ -r "$f" ] || { info "cannot read: $f"; AR_BAD=1; continue; }
+    f="$(cd "$(dirname "$f")" && pwd)/$(basename "$f")"      # absolute: steps change directory
+    [ -n "$k" ] || k="$(ar_kind "$(basename "$f")")"
+    if [ -z "$k" ]; then
+      info "do not recognise $(basename "$f")."
+      info "  Say what it is: --archive KIND=$f"
+      info "  KIND is one of: $AR_KINDS"
+      AR_BAD=1; continue
+    fi
+    ar_safe "$f" || { AR_BAD=1; continue; }
+    ar_add "$k" "$f" || { info "unknown kind: $k"; AR_BAD=1; }
+  done
+  # A plain "data.tar.gz" is what DTU call BOTH data downloads, so it is only unambiguous
+  # when one of the two programs is in play.
+  if [ -n "$AR_DTU_DATA" ]; then
+    local have1="" have2=""
+    [ -n "$AR_NETMHCPAN" ] && have1=1
+    [ -n "$AR_NETMHCIIPAN" ] && have2=1
+    if [ "$DRY" != 1 ]; then
+      [ -n "$(dtu_home netMHCpan)" ] && have1=1
+      [ -n "$(dtu_home netMHCIIpan)" ] && have2=1
+    fi
+    if [ -n "$have1" ] && [ -n "$have2" ]; then
+      info "both NetMHCpan and NetMHCIIpan are here, and DTU call both data downloads"
+      info "  'data.tar.gz', so this one is ambiguous. Say which it is:"
+      info "      --archive netmhcpan-data=$AR_DTU_DATA"
+      AR_BAD=1
+    elif [ -n "$have2" ]; then
+      AR_NETMHCIIPAN_DATA="${AR_NETMHCIIPAN_DATA:-$AR_DTU_DATA}"
+      info "data.tar.gz  ->  netmhciipan-data"
+    else
+      AR_NETMHCPAN_DATA="${AR_NETMHCPAN_DATA:-$AR_DTU_DATA}"
+      info "data.tar.gz  ->  netmhcpan-data"
+    fi
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------- the DTU programs
+
+# The engine finds a DTU install by its files, not its folder name: any directory holding a
+# `netMHCpan` script beside a Linux_x86_64/ folder, at any depth under the models folder. So
+# the extra netMHCpan-4.2/ level the tarball creates is harmless.
+dtu_home() {                                   # dtu_home <program>  -> path, or nothing
+  local f h
+  while IFS= read -r f; do
+    h="$(dirname "$f")"
+    [ -d "$h/Linux_x86_64" ] && { printf '%s' "$h"; return 0; }
+  done < <(find "$DIR" -maxdepth 5 -type f -name "$1" 2>/dev/null | sort)
+  return 0
+}
+
+# install_dtu <program> <software archive> <data archive>
+install_dtu() {
+  local prog="$1" ar="$2" dat="$3" d="$DIR/netmhc" home="" stage src v ver low
+  ver=4.2; [ "$prog" = netMHCIIpan ] && ver=4.3
+  low="$(printf '%s' "$prog" | tr 'A-Z' 'a-z')"
+  if [ -z "$ar" ] && [ -z "$dat" ]; then
+    info "$prog is licence-gated: only DTU can hand you the tarball."
+    info "  1. https://services.healthtech.dtu.dk/services/$prog-$ver/   (choose Linux)"
+    info "     You get two files: the program, and a separate data archive."
+    info "  2. Install both from disk, no browser needed for this part:"
+    info "       bash install_tools.sh --archive ~/Downloads/$prog-$ver*.Linux.tar.gz \\"
+    info "                             --archive $low-data=~/Downloads/data.tar.gz"
+    return 1
+  fi
+  run "mkdir -p '$d'" || return 1
+  [ "$DRY" = 1 ] || home="$(dtu_home "$prog")"
+
+  if [ -n "$ar" ]; then
+    if [ -n "$home" ]; then
+      info "already installed: $home  (delete it to reinstall)"
+    else
+      run "tar -xzf '$ar' -C '$d'" || return 1
+      [ "$DRY" = 1 ] || home="$(dtu_home "$prog")"
+      if [ "$DRY" != 1 ] && [ -z "$home" ]; then
+        info "unpacked $ar into $d, but it holds no $prog script beside a Linux_x86_64/ folder."
+        info "  What came out: $(ls "$d" 2>/dev/null | tr '\n' ' ')"
+        info "  A Darwin_x86_64/ folder means this is the macOS build; ask DTU for the Linux one."
+        return 1
+      fi
+      info "installed into $home"
+    fi
+  fi
+  if [ "$DRY" = 1 ]; then
+    info "\$ tar -xzf <data archive> -C <install>/Linux_x86_64   (as data/)"
+    return 0
+  fi
+  if [ -z "$home" ]; then
+    info "no $prog install to put this data in. Install the program archive first:"
+    info "    bash install_tools.sh --archive <the $prog .tar.gz>"
+    return 1
+  fi
+
+  # A copy taken off a Windows drive loses the execute bit on everything, the script
+  # included. The engine sets it back before every run, but doing it now means the Settings
+  # card is green the first time you look at it.
+  chmod -R u+rwX "$home" 2>/dev/null
+  chmod +x "$home/$prog" 2>/dev/null
+  chmod +x "$home/Linux_x86_64/bin/"* 2>/dev/null
+  find "$home" -name '*Zone.Identifier*' -delete 2>/dev/null
+  # 4.2 ships the program under its version name while the script asks for the bare one.
+  if [ ! -e "$home/Linux_x86_64/bin/$prog" ]; then
+    v="$(ls "$home/Linux_x86_64/bin/" 2>/dev/null | grep -E "^$prog-[0-9.]+[a-z]*\$" | head -1)"
+    if [ -n "$v" ]; then
+      ( cd "$home/Linux_x86_64/bin" && ln -sf "$v" "$prog" ) && info "linked $v -> $prog"
+    fi
+  fi
+
+  if [ -n "$dat" ]; then
+    if [ -f "$home/Linux_x86_64/data/version" ]; then
+      info "the data folder is already in place"
+    else
+      # The archive has been unpacked three different ways by three different people: as
+      # data/, as Linux_x86_64/data/, and as loose files. Staging it first settles that
+      # without guessing - whatever directory holds `version` becomes Linux_x86_64/data.
+      stage="$d/.data-stage.$$"
+      rm -rf "$stage"; mkdir -p "$stage" || return 1
+      if ! tar -xzf "$dat" -C "$stage"; then
+        info "could not unpack $dat"; rm -rf "$stage"; return 1
+      fi
+      src="$(find "$stage" -maxdepth 3 -type f -name version -print -quit 2>/dev/null)"
+      if [ -z "$src" ]; then
+        info "$(basename "$dat") holds no version file, so it is not the data archive."
+        info "  What is in it: $(ls "$stage" | head -5 | tr '\n' ' ')"
+        rm -rf "$stage"; return 1
+      fi
+      src="$(dirname "$src")"
+      mkdir -p "$home/Linux_x86_64" || return 1
+      rm -rf "$home/Linux_x86_64/data"
+      if mv "$src" "$home/Linux_x86_64/data"; then
+        info "data -> $home/Linux_x86_64/data ($(ls "$home/Linux_x86_64/data" | wc -l) files)"
+      else
+        info "could not move the data into place"; rm -rf "$stage"; return 1
+      fi
+      rm -rf "$stage"
+    fi
+  fi
+
+  [ -x "$home/Linux_x86_64/bin/$prog" ] \
+    || info "WARNING: $home/Linux_x86_64/bin/$prog is still not there or not executable"
+  if [ ! -f "$home/Linux_x86_64/data/version" ]; then
+    info "the data archive has not been installed yet. It is the SECOND file on the DTU page:"
+    info "    bash install_tools.sh --archive $low-data=/path/to/data.tar.gz"
+  fi
+  return 0
+}
+
+do_netmhcpan()   { install_dtu netMHCpan   "$AR_NETMHCPAN"   "$AR_NETMHCPAN_DATA"; }
+do_netmhciipan() { install_dtu netMHCIIpan "$AR_NETMHCIIPAN" "$AR_NETMHCIIPAN_DATA"; }
 
 # ---------------------------------------------------------------- the tools
 
@@ -211,8 +507,26 @@ do_mixmhc2pred() {
   need unzip unzip || return 1
   # the repository ships the program but not the allele definitions
   run "mkdir -p '$m/PWMdef'" || return 1
+  # Unpacked straight from the zips you downloaded, when you passed any: the Unil host is
+  # the one that has actually been unreachable, and these two files are the whole reason
+  # this step ever fails.
+  if [ ${#AR_PWMDEF[@]} -gt 0 ]; then
+    for sp in "${AR_PWMDEF[@]}"; do
+      info "unpacking $(basename "$sp")"
+      run "unzip -ojq '$sp' -d '$m/PWMdef'" || return 1
+    done
+    if [ "$DRY" != 1 ] && ls "$m"/PWMdef/*.txt >/dev/null 2>&1; then
+      info "PWMdef: $(ls "$m"/PWMdef/*.txt | wc -l) allele files, nothing downloaded"
+      return 0
+    fi
+    info "those zips left no .txt file in PWMdef/; falling back to the download"
+  fi
   for sp in Human Mouse; do
-    fetch "https://mixmhc2pred.unil.ch/data/PWMdef/PWMdef_$sp.zip" "$m/PWMdef_$sp.zip" || return 1
+    fetch "https://mixmhc2pred.unil.ch/data/PWMdef/PWMdef_$sp.zip" "$m/PWMdef_$sp.zip" || {
+      info "  Both files are small and the engine needs only the Human one to score"
+      info "  human alleles: PWMdef_Human.zip, then --archive it."
+      return 1
+    }
     run "unzip -ojq '$m/PWMdef_$sp.zip' -d '$m/PWMdef'" || return 1
     run "rm -f '$m/PWMdef_$sp.zip'"
   done
@@ -297,6 +611,54 @@ do_tlimmuno2() {
   return 0
 }
 
+# BepiPred-3.0: the B-cell arm's learned sequence predictor, the fifth voter beside the four
+# propensity scales (which are arithmetic and ship with the engine, so the arm runs without
+# this). The repository is small. What is not small is the ESM-2 650M model it embeds with,
+# and that is fetched by torch on the FIRST PREDICTION, not here.
+#
+# Its own requirements.txt pins 2022 versions that no longer build on a current interpreter;
+# the four packages below plus torch are what the CLI actually imports. plotly is NOT
+# optional: the CLI imports its plotting module unconditionally, even when no figure is
+# asked for, and without it the run dies at the first call.
+do_bepipred() {
+  local h="$DIR/BepiPred-3.0" inner
+  if [ -n "$AR_BEPIPRED" ]; then
+    if [ "$DRY" != 1 ] && [ -f "$h/bepipred3_CLI.py" ]; then
+      info "already installed: $h"
+    else
+      run "mkdir -p '$h'" || return 1
+      case "$AR_BEPIPRED" in
+        *.zip) need unzip unzip || return 1
+               run "unzip -oq '$AR_BEPIPRED' -d '$h'" || return 1 ;;
+        *)     run "tar -xzf '$AR_BEPIPRED' -C '$h'" || return 1 ;;
+      esac
+      # GitHub's "Download ZIP" unpacks as BepiPred-3.0-main/; the CLI has to sit at the top
+      if [ "$DRY" != 1 ] && [ ! -f "$h/bepipred3_CLI.py" ]; then
+        inner="$(find "$h" -maxdepth 2 -name bepipred3_CLI.py -print -quit 2>/dev/null)"
+        if [ -n "$inner" ]; then
+          inner="$(dirname "$inner")"
+          info "lifting $(basename "$inner")/ to the top"
+          ( shopt -s dotglob; mv "$inner"/* "$h/" ) && rmdir "$inner" 2>/dev/null
+        else
+          info "that archive holds no bepipred3_CLI.py"; return 1
+        fi
+      fi
+    fi
+  else
+    clone https://github.com/UberClifford/BepiPred-3.0.git "$h" || return 1
+  fi
+  ensure_env bepipred "$h/.venv" 3.11 esm 'fair-esm plotly pandas numpy' || return 1
+  ensure_torch bepipred "$h/.venv" || return 1
+  if [ -n "$CONDA" ]; then
+    info "the engine looks for a conda env named 'bepipred' on its own; if it does not find"
+    info "  this one, set Settings -> bepipred -> python to ${REPLY_PY:-<that env>/bin/python}"
+  else
+    info "the engine uses $h/.venv on its own: nothing to configure"
+  fi
+  info "the ESM-2 650M weights (~2.5 GB) are fetched on the first prediction, not now"
+  return 0
+}
+
 # NetCTL refuses to run if its own executable path is longer than 77 characters, and
 # "<models>/iedb/ng_tc1-v0.2-beta/method/nctl/nctle/netCTL.1" alone is 57 of them, so a
 # normal home directory pushes it over and ./configure warns that NetCTL will not work.
@@ -374,10 +736,15 @@ do_iedb1() {
       return 0
     fi
     run "mkdir -p '$d'" || return 1
-    run "curl -fL --retry 3 -o '$d/$t' 'https://downloads.iedb.org/nextgen-tools/tcell_mhci/LATEST/$t'" || return 1
-    run "tar -xzf '$d/$t' -C '$d'" || return 1
+    if [ -n "$AR_IEDB1" ]; then
+      info "unpacking $(basename "$AR_IEDB1"): nothing to download"
+      run "tar -xzf '$AR_IEDB1' -C '$d'" || return 1
+    else
+      fetch "https://downloads.iedb.org/nextgen-tools/tcell_mhci/LATEST/$t" "$d/$t" || return 1
+      run "tar -xzf '$d/$t' -C '$d'" || return 1
+      run "rm -f '$d/$t'"
+    fi
     shorten_bundle "$d" 'ng_tc1-*' tc1 || return 1
-    run "rm -f '$d/$t'"
   else
     info "already extracted"
   fi
@@ -404,10 +771,15 @@ do_iedb2() {
     :
   else
     run "mkdir -p '$d'" || return 1
-    run "curl -fL --retry 3 -o '$d/$t' 'https://downloads.iedb.org/nextgen-tools/tcell_mhcii/LATEST/$t'" || return 1
-    run "tar -xzf '$d/$t' -C '$d'" || return 1
+    if [ -n "$AR_IEDB2" ]; then
+      info "unpacking $(basename "$AR_IEDB2"): nothing to download"
+      run "tar -xzf '$AR_IEDB2' -C '$d'" || return 1
+    else
+      fetch "https://downloads.iedb.org/nextgen-tools/tcell_mhcii/LATEST/$t" "$d/$t" || return 1
+      run "tar -xzf '$d/$t' -C '$d'" || return 1
+      run "rm -f '$d/$t'"
+    fi
     shorten_bundle "$d" 'ng_tc2-*' tc2 || return 1
-    run "rm -f '$d/$t'"
   fi
   if [ "$DRY" = 1 ] || [ ! -x "$h/.venv/bin/python" ]; then
     run "cd '$h' && uv sync" || return 1
@@ -503,6 +875,14 @@ need git git   || exit 1
 need curl curl || exit 1
 run "mkdir -p '$DIR'" || exit 1
 
+ar_collect
+if [ "$AR_BAD" = 1 ]; then
+  info ""
+  info "Stopping before anything is installed, so a mistyped path does not surface"
+  info "twenty minutes from now. Fix the lines above and run the same command again."
+  exit 2
+fi
+
 step mixmhcpred  "MixMHCpred 3.0 - class I presentation"            do_mixmhcpred
 step prime       "PRIME 2.1 - class I immunogenicity"               do_prime
 step mixmhc2pred "MixMHC2pred 2.1 - class II presentation"          do_mixmhc2pred
@@ -510,7 +890,10 @@ step bigmhc      "BigMHC - class I EL + IM (torch)"                 do_bigmhc
 step mhcflurry   "MHCflurry 2 - class I affinity and processing"    do_mhcflurry
 step immuscope   "ImmuScope-IM - class II immunogenicity (torch)"   do_immuscope
 step tlimmuno2   "TLimmuno2 - class II immunogenicity (TF 2.15)"    do_tlimmuno2
+step bepipred    "BepiPred-3.0 - B-cell linear epitopes (ESM-2)"      do_bepipred
 step screen      "Safety screens - toxicity, allergenicity, IFN-gamma" do_screen
+step netmhcpan   "NetMHCpan 4.2 - class I binding, from your archive" do_netmhcpan
+step netmhciipan "NetMHCIIpan - class II binding, from your archive"  do_netmhciipan
 step iedb1       "IEDB class I bundle - NetCTLpan, NetChop"         do_iedb1
 step iedb2       "IEDB class II bundle - NetMHCIIpan, CD4episcore"  do_iedb2
 
@@ -520,10 +903,19 @@ say "Summary"
 [ ${#FAILED[@]}  -gt 0 ] && info "failed:                       ${FAILED[*]}"
 [ "$WANT_IEDB" = 0 ] && [ -z "$ONLY" ] && info "the IEDB bundles were not requested: add --iedb"
 
-if [ -z "${ENGINE_FROM_START:-}" ]; then                 # start.sh says this part itself
+if [ -z "${ENGINE_FROM_START:-}" ]; then
+if [ "$DRY" != 1 ] && [ -z "$(dtu_home netMHCpan)" ]; then
 cat <<EOF
 
-    NetMHCpan 4.2 is not installed by this script (DTU licence form): INSTALL.md 6.1
+    NetMHCpan 4.2 is the one thing no script may download: DTU make you accept their
+    licence yourself. Request the LINUX version at
+      https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/
+    They send you two files. Hand both to this script and it does the rest:
+      bash install_tools.sh --dir "$DIR" \\
+        --archive ~/Downloads/netMHCpan-4.2*.Linux.tar.gz --archive ~/Downloads/data.tar.gz
+EOF
+fi
+cat <<EOF
 
     Next:
       cd "$(cd "$(dirname "$0")" && pwd)" && ENGINE_MODELS_DIR="$DIR" bash start.sh
