@@ -8,7 +8,7 @@ for (const k of "tbuw") for (const r of B[k]) for (const [a, b] of [[r[0], r.at(
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const ends = {};
 for (let round = 0; round < 500; round++) {
-  const players = 2 + round % 5, room = new Table.Room();
+  const players = 2 + round % 5, room = new Table.Room({code: "x", seats: [], next: 1, wantx: 0, g: null});
   const cs = Array.from({length: players}, () => ({push(m) { if (m.t === "s") this.s = m; else if (m.t === "err") throw Error(m.m); }}));
   cs.forEach((c, i) => room.handle(c, {t: i ? "join" : "create", name: "P" + i}));
   room.handle(cs[0], {t: "start"});
@@ -36,10 +36,16 @@ for (let round = 0; round < 500; round++) {
   const why = s.why.replace(/\d+/g, "#"); ends[why] = (ends[why] || 0) + 1;
 }
 // A made-up route is noticed.
-const room = new Table.Room(), errs = [], a = {push(m) { if (m.t === "s") this.s = m; }}, b = {push(m) { if (m.t === "s") this.s = m; else if (m.t === "err") errs.push(m.m); }};
+const room = new Table.Room({code: "x", seats: [], next: 1, wantx: 0, g: null}), errs = [], a = {push(m) { if (m.t === "s") this.s = m; }}, b = {push(m) { if (m.t === "s") this.s = m; else if (m.t === "err") errs.push(m.m); }};
 room.handle(a, {t: "create", name: "A"}); room.handle(b, {t: "join", name: "B"}); room.handle(a, {t: "wantx", id: 1});
 room.handle(b, {t: "start"}); assert(errs.length === 1);
 room.handle(a, {t: "start"}); room.handle(a, {t: "mv", k: "u", at: 0});
 room.handle(a, {t: "reveal", x0: 35, path: [1]});
 assert(a.s.g.winner === "d" && /add up/.test(a.s.g.why));
+// Coming back by name: only to an empty seat of a running game, never Mr. X's.
+const r2 = new Table.Room({code: "x", seats: [], next: 1, wantx: 0, g: null}), tab = () => ({push(m) { if (m.t === "s") this.s = m; else if (m.t === "you") this.id = m.id; else if (m.t === "err") this.e = m.m; }}), [p, q, w] = [tab(), tab(), tab()];
+r2.handle(p, {t: "create", name: "A"}); r2.handle(q, {t: "join", name: "B"}); r2.handle(p, {t: "wantx", id: 1}); r2.handle(p, {t: "start"});
+r2.handle(w, {t: "join", name: "b"}); assert(/started/.test(w.e));
+r2.gone(q); r2.handle(w, {t: "join", name: "b"}); assert(w.id === 2);
+r2.gone(p); w.e = ""; const z = tab(); r2.handle(z, {t: "join", name: "A"}); assert(/Mr. X can only/.test(z.e));
 console.log("500 games ok", ends);

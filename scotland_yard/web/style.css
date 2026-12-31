@@ -56,7 +56,6 @@ h2{font-size:14px;font-weight:600;color:var(--dim);margin-bottom:8px}
 #foot{margin-top:auto;border:0!important;display:flex;justify-content:space-between;align-items:center;color:var(--dim);font-size:13px;padding-block:6px!important}
 #veil{position:fixed;inset:0;background:#0d171cd9;display:grid;place-items:center;overflow:auto;padding:16px}
 #card{width:min(440px,100%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;display:grid;gap:18px}
-#veil.shut{background:var(--bg)}#card form{display:grid;gap:18px}#card input[type=password]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:16px;width:100%}#card strong{color:var(--ink)}
 #card h1{font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-.01em}
 #card p{color:var(--dim)}
 #card label{display:grid;gap:6px;color:var(--dim);font-size:14px}
@@ -67,7 +66,7 @@ h2{font-size:14px;font-weight:600;color:var(--dim);margin-bottom:8px}
 .sws button{width:42px;padding:0;border-radius:50%;background:var(--c);border:3px solid var(--panel)}
 .sws button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
 .sws button:disabled{opacity:.15}
-.code{font-size:44px;font-weight:700;letter-spacing:.16em;line-height:1}
+.code{font-size:44px;font-weight:700;letter-spacing:.16em;line-height:1}.code.named{font-size:28px;letter-spacing:0;line-height:1.15;overflow-wrap:anywhere}
 .seat{border-top:1px solid var(--line);min-height:52px}.seat:last-child{border-bottom:1px solid var(--line)}
 .seat button{min-height:34px;padding:4px 10px;font-size:13px}
 .seat .isx{background:#f4f7f7;color:#0d171c;border-color:#f4f7f7}

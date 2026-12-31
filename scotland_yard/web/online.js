@@ -27,6 +27,7 @@ class OnlineSocket {
     this.readyState = 3; this.drop(); if (this.onclose) this.onclose();
   }
   drop() {
+    this.turn = null;
     clearTimeout(this.timer);
     if (this.room) { this.relay.close(); this.room = null; }
     if (this.free) { this.free(); this.free = null; }
@@ -37,11 +38,11 @@ class OnlineSocket {
   // ---- from the page
   send(text) {
     let m = JSON.parse(text);
-    if (m.t === "create") return this.host(null, m);
+    if (m.t === "create") return this.create(m);
     if (m.t === "join" || m.t === "watch" || m.t === "resume") {
       let saved = null; try { saved = JSON.parse(localStorage.getItem("sy-table")); } catch {}
-      if (m.t === "resume" && saved && saved.code === m.code) return this.reopen(saved, m);
-      return this.guest(m);
+      if (m.t === "resume" && saved && Line.same(saved.code) === Line.same(m.code)) return this.reopen(saved, m);
+      return void this.guest(m);
     }
     if (m.t === "ping" && !this.room && !this.link) return;
     if (m.t === "leave" && this.room) {
@@ -68,7 +69,7 @@ class OnlineSocket {
   async claim(code) {
     if (!navigator.locks) return true;
     const waitFor = () => new Promise(done => {
-      navigator.locks.request("sy-" + code, {ifAvailable: true}, lock => {
+      navigator.locks.request("sy-" + Line.same(code), {ifAvailable: true}, lock => {
         if (!lock) return done(false);
         return new Promise(free => { this.free = free; done(true); });
       }).catch(() => done(true));
@@ -79,38 +80,46 @@ class OnlineSocket {
     }
     return false;
   }
+  async create(m) {
+    const turn = this.turn = {}, line = await Line.to(m.code);
+    const taken = await Relay.exists({prefix: line.topic, code: "r", line});
+    if (this.turn !== turn || this.readyState !== 1) return;
+    if (taken) return this.give({t: "err", m: "A lobby with that name is already open. Enter it, or pick another name."});
+    this.host(null, m);
+  }
   async reopen(saved, first) {
     if (await this.claim(saved.code)) { if (this.readyState === 1) this.host(saved, first); }
     else this.guest(first);
   }
-  host(saved, first) {
+  async host(saved, first) {
     if (!saved) this.drop();
-    const room = this.room = new Table.Room(saved, Private.max);
+    const line = await Line.to((saved || first).code);
+    if (this.readyState !== 1) return;
+    const room = this.room = new Table.Room(saved || {code: String(first.code).trim().replace(/\s+/g, " ").slice(0, 24), seats: [], next: 1, wantx: 0, g: null});
     room.onChange = r => { try { localStorage.setItem("sy-table", JSON.stringify(r.save())); } catch {} };
     this.self = {push: m => { const copy = JSON.stringify(m); queueMicrotask(() => this.take(JSON.parse(copy))); }};
     this.relay = Relay.host({
-      prefix: Private.topic, code: () => room.code,
+      prefix: line.topic, code: () => "r", line,
       connect: o => {
         const c = {push: o.send};
         return {message: m => {
           const entering = m.t === "join" || m.t === "resume" || m.t === "watch";
           if (!entering && m.t !== "ping" && !room.clients.has(c)) return o.kick();   // knows us from before a reload
-          if (m.t === "create") return;
-          if (m.t !== "join") return room.handle(c, m);
-          // The callsign comes from the pass, never from what the browser claims.
-          Private.who(m.pass).then(name => room.handle(c, {...m, name}));
+          if (m.t !== "create") room.handle(c, m);
         }, close: () => room.gone(c, false)};
       },
     });
     if (!saved) this.claim(room.code);
-    room.handle(this.self, {...first, name: Private.name});
+    room.handle(this.self, first);
     setTimeout(() => { if (this.room === room && !this.relay.up) this.give({t: "err", m: "No relay answers. Others cannot join from here yet."}); }, 8000);
   }
   // ---- the game runs in somebody else's tab
-  guest(first) {
+  async guest(first) {
     this.drop();
+    const turn = this.turn = {}, line = await Line.to(first.code);
+    if (this.turn !== turn || this.readyState !== 1) return;
     const l = this.link = Relay.guest({
-      prefix: Private.topic, code: String(first.code || "").toUpperCase(), first,
+      prefix: line.topic, code: "r", line, first,
       deliver: m => { clearTimeout(this.timer); if (this.link === l) this.take(m); },
       closed: () => { if (this.link === l) { this.link = null; this.close(); } },
       onNoRelay: () => this.give({t: "err", m: "No relay answers on this network. Try another one."}),

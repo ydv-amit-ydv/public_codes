@@ -94,9 +94,8 @@ const Table = (() => {
 
   // ---- the table: seats and connections. A client is {push(obj)}.
   class Room {
-    constructor(saved, max = 6) {
-      this.max = max;
-      Object.assign(this, saved || {code: word(6), seats: [], next: 1, wantx: 0, g: null});
+    constructor(saved) {
+      Object.assign(this, saved);
       this.v = Date.now();             // goes up with every change, also across a reload
       this.clients = new Map();        // client -> seat id, 0 = watching
       this.onChange = () => {};
@@ -153,14 +152,17 @@ const Table = (() => {
       }
     }
     join(c, m) {
-      const name = String(m.name || "");
-      if (!name) no("That callsign is not known here.");
-      const own = this.seats.find(s => s.name === name);
-      if (own) return this.clientOf(own.id) ? no("That callsign is already at the table.") : this.attach(c, own);
+      let name = String(m.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 16);
+      if (!name) no("Please enter your name.");
+      // In a running game, the name of a player who dropped out gets that seat back.
+      const own = this.g && this.seats.find(s => s.name.toLowerCase() === name.toLowerCase() && !this.clientOf(s.id));
+      if (own && own.id === this.g.xseat) no("Mr. X can only come back in the browser they played in.");
+      if (own) return this.attach(c, own);
       if (this.g) no("That game has already started. You can watch it.");
       if (this.seats.length) this.dropAbsent();
-      if (this.seats.length >= this.max) no("That table is full.");
-      const used = this.seats.map(s => s.colour);
+      if (this.seats.length >= 6) no("That table is full.");
+      const used = this.seats.map(s => s.colour), names = this.seats.map(s => s.name.toLowerCase()), base = name;
+      for (let n = 2; names.includes(name.toLowerCase()); n++) name = `${base.slice(0, 14)} ${n}`;
       const s = {id: this.next++, name, token: word(16), colour: COLOURS.includes(m.colour) && !used.includes(m.colour) ? m.colour : COLOURS.find(q => !used.includes(q))};
       this.seats.push(s); this.attach(c, s);
     }

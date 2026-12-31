@@ -12,19 +12,18 @@ from board import client_board
 
 HERE = Path(__file__).parent
 WEB = HERE / "web"
-VAULT = HERE / "private_vault.json"
 ONLINE = HERE / "online" / "index.html"
 
 
 def build_page(online=False):
     html = (WEB / "index.html").read_text("utf-8")
-    extra = "\n".join(f"/*INCLUDE {f}*/" for f in ("private.js", "relay.js", "table.js", "online.js")) if online else ""
+    extra = "\n".join(f"/*INCLUDE {f}*/" for f in ("line.js", "relay.js", "table.js", "online.js")) if online else ""
     html = html.replace("/*ONLINE*/", extra)
     html = html.replace("/*BOARD*/", f"const BOARD={json.dumps(client_board(), separators=(',', ':'))};")
     if online:
         html = html.replace("<title>", '<meta name="robots" content="noindex,nofollow">\n<meta name="referrer" content="no-referrer">\n<title>')
     html = re.sub(r"/\*INCLUDE (\S+)\*/", lambda m: (WEB / m[1]).read_text("utf-8"), html)
-    return html.replace("/*VAULT*/", json.dumps(json.loads(VAULT.read_text()), separators=(",", ":")))
+    return html
 
 
 if __name__ == "__main__":

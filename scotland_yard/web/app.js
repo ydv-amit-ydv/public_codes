@@ -25,7 +25,9 @@ function part(id, key, build) {
 
 let S = null, me = 0, sel = null, black = false, dbl = false, busy = false, lastTurn = "";
 
-const ONLINE = typeof OnlineSocket !== "undefined", CODE = ONLINE ? 6 : 4;
+const ONLINE = typeof OnlineSocket !== "undefined", CODE = ONLINE ? 24 : 4;
+const fromHash = () => { let t = location.hash.slice(1); try { t = decodeURIComponent(t); } catch {} return ONLINE ? t.slice(0, CODE) : t.slice(0, CODE).toUpperCase(); };
+const sameCode = (a, b) => ONLINE ? Line.same(a) === Line.same(b) : a === b;
 // ---- connection ----------------------------------------------------------
 let ws, retry = 0, pinged = 0, session = null, homeNote = "", tablesTimer = 0;
 try { session = JSON.parse(sessionStorage.getItem("sy")); } catch {}
@@ -39,22 +41,23 @@ function connect() {
   ws = ONLINE ? new OnlineSocket() : new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
   ws.onopen = () => {
     retry = 0; $("net").textContent = "Connected"; ping();
-    const code = location.hash.slice(1).toUpperCase();
+    const code = fromHash();
     let old = null; try { old = JSON.parse(store.get("seat")); } catch {}
     if (session && !S) back();
     if (session) send(session.token ? {t: "resume", ...session} : {t: "watch", code: session.code});
-    else if (old && (!code || old.code === code)) send({t: "resume", soft: 1, ...old});
+    else if (old && (!code || sameCode(old.code, code))) send({t: "resume", soft: 1, ...old});
   };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.t === "s") { S = m; busy = false; render(); stayAwake(); }
     else if (m.t === "you") {
-      me = m.id; remember({code: m.code, token: m.token}); history.replaceState(null, "", "#" + m.code);
+      me = m.id; remember({code: m.code, token: m.token}); history.replaceState(null, "", "#" + encodeURIComponent(m.code));
     }
     else if (m.t === "err") { busy = false; toast(m.m); if (!S) { delete seen.card; render(); } }
     else if (m.t === "gone") {
-      if (session) homeNote = ONLINE ? "That game has ended, or its host has left." : "That game is no longer on the server.";
-      else if (joining) homeNote = ONLINE ? "No game answers to that code. Check it, and that the host still has the page open." : "No game has that code. Check it and try again.";
+      if (ONLINE && !session && !joining) return store.set("seat", null);   // an old seat nobody answers for; leave the form alone
+      if (session) homeNote = ONLINE ? "That lobby was closed by its creator." : "That game is no longer on the server.";
+      else if (joining) homeNote = ONLINE ? "No open lobby has that name. Check the spelling, and that its creator still has the page open." : "No game has that code. Check it and try again.";
       quit();
     }
     else if (m.t === "bye") { ws.onclose = null; ws.close(); S = null; $("panel").hidden = true; $("veil").hidden = false; part("card", "bye", () => [h("h1", {}, "Opened in another tab"), h("p", {}, "This game carries on there."), h("button", {className: "go", onclick: () => location.reload()}, "Play here instead")]); }
@@ -64,10 +67,10 @@ function connect() {
 }
 function ping() { pinged = performance.now(); if (ws.readyState === 1) ws.send('{"t":"ping"}'); }
 setInterval(() => { if (!document.hidden) ping(); }, 15000);
-let joining = false;
+let joining = false, draft = "";
 /** Shown while a seat we already hold is being picked up again. */
 function back() {
-  part("card", "back", () => [h("h1", {}, "Getting your seat back"), h("p", {}, ONLINE ? `Looking for game ${session.code}. This keeps trying until the host is there.` : `Reconnecting to game ${session.code}.`),
+  part("card", "back", () => [h("h1", {}, "Getting your seat back"), h("p", {}, ONLINE ? `Looking for the lobby \u201c${session.code}\u201d. This keeps trying until the host is there.` : `Reconnecting to game ${session.code}.`),
     h("button", {onclick: () => { ws.onclose = null; ws.close(); quit(); connect(); }}, "Give up this seat")]);
 }
 // Long games: keep the screen on, and check the line as soon as the page is seen again.
@@ -151,7 +154,7 @@ addEventListener("keydown", e => { if (e.key === "Escape") $("pick").hidden = tr
 // ---- drawing -------------------------------------------------------------------
 function render() {
   const g = S && S.g;
-  $("veil").classList.remove("shut"); $("panel").hidden = !g; $("veil").hidden = !!g; $("pick").hidden = true;
+  $("panel").hidden = !g; $("veil").hidden = !!g; $("pick").hidden = true;
   if (!g) {
     lastTurn = ""; sel = null; black = dbl = false;
     Map2D.show({pieces: [], targets: []});
@@ -245,16 +248,17 @@ function home() {
   part("card", "home" + homeNote, () => {
     let colour = store.get("colour") || "red";
     const name = h("input", {type: "text", maxLength: 16, value: store.get("name") || "", autocomplete: "nickname"});
-    const code = h("input", {type: "text", maxLength: CODE, value: location.hash.slice(1, CODE + 1).toUpperCase(), placeholder: "ABCDEF".slice(0, CODE), autocapitalize: "characters", autocomplete: "off", "aria-label": "Game code"});
+    const code = h("input", {type: "text", maxLength: CODE, value: draft || fromHash(), placeholder: ONLINE ? "" : "ABCD", autocapitalize: ONLINE ? "off" : "characters", autocomplete: "off", "aria-label": ONLINE ? "Lobby name" : "Game code"});
     const pub = h("input", {type: "checkbox", checked: true});
     const go = (t, extra) => {
-      if (!ONLINE && t !== "watch" && !name.value.trim()) { name.focus(); return toast("Please enter your name."); }
-      if (!ONLINE) store.set("name", name.value.trim()); store.set("colour", colour); homeNote = ""; joining = true;
-      send({t, ...(ONLINE ? {pass: Private.pass} : {name: name.value}), colour, ...extra});
+      if (t !== "watch" && !name.value.trim()) { name.focus(); return toast("Please enter your name."); }
+      store.set("name", name.value.trim()); store.set("colour", colour); homeNote = ""; joining = true; draft = code.value;
+      if (ONLINE) toast(t === "create" ? "Opening the lobby\u2026" : "Looking for the lobby\u2026");
+      send({t, name: name.value, colour, ...extra});
     };
-    const join = t => code.value.trim().length === CODE ? go(t, {code: code.value.trim()}) : (code.focus(), toast(`Enter the ${CODE === 6 ? "six" : "four"}-letter code.`));
+    const join = t => (ONLINE ? code.value.trim().length >= 3 : code.value.trim().length === CODE) ? go(t, {code: code.value.trim()}) : (code.focus(), toast(ONLINE ? "The lobby name needs at least 3 letters." : "Enter the four-letter code."));
     code.onkeydown = e => { if (e.key === "Enter") join("join"); };
-    const invited = code.value.length === CODE;
+    const invited = ONLINE ? !!code.value : code.value.length === CODE;
     const list = h("div", {id: "tables"});
     const load = async () => {
       if (document.hidden || ONLINE) return;
@@ -267,10 +271,12 @@ function home() {
     const create = h("button", {className: invited ? "" : "go", onclick: () => go("create", {public: pub.checked})}, "Create a game");
     return [
       h("div", {}, h("h1", {}, "Scotland Yard"), h("p", {}, homeNote || "One player vanishes into London. Everyone else hunts them down.")),
-      ONLINE ? h("div", {className: "row"}, h("p", {className: "grow"}, "You are ", h("strong", {}, Private.name)), h("button", {onclick: () => { Private.lock(); remember(null); location.reload(); }}, "Lock")) : h("label", {}, "Your name", name),
+      h("label", {}, "Your name", name),
       swatches(colour, [], (c, b) => { colour = c; for (const o of b.parentNode.children) o.setAttribute("aria-pressed", o === b); }),
+      ONLINE ? h("label", {}, "Lobby name", code) : null,
+      ONLINE ? h("div", {className: "row"}, h("button", {className: "grow" + (invited ? "" : " go"), onclick: () => join("create")}, "Create lobby"), h("button", {className: "grow" + (invited ? " go" : ""), onclick: () => join("join")}, "Enter"), h("button", {onclick: () => join("watch")}, "Watch")) :
       h("div", {className: "row"}, code, h("button", {className: invited ? "go" : "", onclick: () => join("join")}, "Join"), h("button", {onclick: () => join("watch")}, "Watch")),
-      h("div", {className: "row"}, create, !ONLINE && h("label", {className: "check"}, pub, "List it for others")),
+      !ONLINE && h("div", {className: "row"}, create, h("label", {className: "check"}, pub, "List it for others")),
       list,
     ];
   });
@@ -287,9 +293,9 @@ function lobby() {
         h("span", {className: "n"}, s[1] + (s[0] === me ? " (you)" : "") + (s[0] === S.host ? ", host" : "")),
         can ? h("button", {className: isX ? "isx" : "", "aria-pressed": isX, onclick: () => send({t: "wantx", id: isX ? 0 : s[0]})}, isX ? "Mr. X" : "Make Mr. X") : isX ? h("small", {}, "Mr. X") : null);
     });
-    const link = location.origin + location.pathname + "#" + S.code;
+    const link = location.origin + location.pathname + "#" + encodeURIComponent(S.code);
     return [
-      h("div", {className: "row"}, h("div", {className: "grow"}, h("p", {}, "Game code"), h("div", {className: "code"}, S.code)), h("button", {onclick: () => copy(link)}, "Copy invite link")),
+      h("div", {className: "row"}, h("div", {className: "grow"}, h("p", {}, ONLINE ? "Lobby" : "Game code"), h("div", {className: ONLINE ? "code named" : "code"}, S.code)), h("button", {onclick: () => copy(link)}, "Copy invite link")),
       h("div", {}, ...rows),
       mine && swatches(mine[2], S.seats.map(s => s[2]), c => send({t: "colour", c})),
       h("p", {}, `${S.wantx ? "" : "Mr. X is drawn at random. "}${det === 1 ? "The detective runs two pieces and shares 22 taxi, 16 bus and 8 underground tickets." : "Each detective gets 11 taxi, 8 bus and 4 underground tickets."}${police ? ` ${police} police ${police > 1 ? "pieces help" : "piece helps"} out.` : ""} Mr. X gets 5 black tickets and ${det === 5 ? 3 : 2} double moves.`),
@@ -306,23 +312,6 @@ async function copy(text) {
   toast("Invite link copied");
 }
 
-/** The online version opens for nobody without a callsign and an entry key. */
-function gate() {
-  const who = h("input", {type: "text", autocomplete: "off", spellcheck: false, autocapitalize: "characters"});
-  const key = h("input", {type: "password", autocomplete: "off"});
-  const keep = h("input", {type: "checkbox"}), enter = h("button", {className: "go"}, "Enter");
-  const form = h("form", {}, h("label", {}, "Callsign", who), h("label", {}, "Entry key", key),
-    h("label", {className: "check"}, keep, "Stay unlocked on this device"), enter);
-  form.onsubmit = async e => {
-    e.preventDefault(); enter.disabled = true; enter.textContent = "Checking\u2026";
-    const ok = await Private.unlock(who.value, key.value, keep.checked).catch(() => false);
-    if (ok) { render(); return connect(); }
-    enter.disabled = false; enter.textContent = "Enter"; key.value = ""; key.focus();
-    toast("That callsign and key do not match.");
-  };
-  $("veil").classList.add("shut");
-  $("card").replaceChildren(h("h1", {}, "Private game"), form);
-}
-if (!ONLINE) { render(); connect(); }
-else if (!window.isSecureContext) $("card").replaceChildren(h("p", {}, "This page only works over https."));
-else Private.restore().then(ok => { if (ok) { render(); connect(); } else gate(); });
+if (ONLINE) for (const k of ["localStorage", "sessionStorage"]) try { window[k].removeItem("sy-vault"); } catch {}
+if (ONLINE && !window.isSecureContext) $("card").replaceChildren(h("p", {}, "This page only works over https."));
+else { render(); connect(); }

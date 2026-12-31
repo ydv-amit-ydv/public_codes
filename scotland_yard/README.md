@@ -38,28 +38,22 @@ If somebody loses their connection the page reconnects and gives them their seat
 Meanwhile the other detectives can move that player's piece. Games live in memory, so
 stopping the server ends them.
 
-## Private online version, no server needed
+## Online version, no server needed
 
-`online/index.html` is the whole game in one file for any static https host. It opens only
-with a secret callsign and its entry key.
+`online/index.html` is the whole game in one file for any static https host. It is live at
+<https://ydv-amit-ydv.github.io/games/scotland-yard/>.
 
-- One callsign per player, six in all. Callsigns replace names, and each can sit at the
-  table once.
-- The page is public but contains no callsign and no key, only six sealed slots
-  (AES-GCM, opened with PBKDF2 from a random 100-bit key).
+- One player types a lobby name and creates the lobby. The others type the same lobby name
+  and their own name, and enter. The invite link fills in the lobby name.
+- Anybody who knows or guesses the lobby name can enter until the game starts, and watch
+  after that. Pick an unusual name if you want to be alone.
 - Messages travel through free public MQTT relays, as in
   [Bumblebloom and The Last Garden](https://github.com/ydv-amit-ydv/games). They are
-  encrypted, so the relays and anybody listening see only noise.
+  encrypted with a key made from the lobby name.
 - Mr. X's station stays in Mr. X's browser, hidden even from the host's tab, until it
   surfaces. At the end the route is revealed and checked against the log.
 
-New keys, for example when one got out, or for fewer players:
-
-```bash
-pip install cryptography
-python make_keys.py --players 6     # prints the keys once; do not commit them
-python page.py                      # then publish online/index.html
-```
+After changing anything in `web/`, refresh it with `python page.py`.
 
 **Long games.** The player who creates the game runs it in their own tab. It is saved in that
 browser after every move, so a reload, a crash or a closed tab only pauses the game until
@@ -92,8 +86,7 @@ each other's tables.
 - `rooms.py`: lobby, seats, and who gets sent what
 - `server.py`: Flask and the WebSocket
 - `board.py`, `data/`: the 199 stations and their links
-- `web/`: the page (`private.js`, `relay.js`, `table.js`, `online.js` are for the online version only)
-- `make_keys.py`, `private_vault.json`: callsigns and keys, sealed
+- `web/`: the page (`line.js`, `relay.js`, `table.js`, `online.js` are for the online version only)
 - `page.py`: folds `web/` into one file; writes `online/index.html`
 - `tests/`: `python -m pytest tests` (needs pytest) and the speed check
 

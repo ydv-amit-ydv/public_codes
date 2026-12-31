@@ -6,7 +6,7 @@
  *
  * From Bumblebloom and The Last Garden (github.com/ydv-amit-ydv/games). Changes
  * here: a player the host does not know, after a reload, is told to reconnect.
- * Another: every message is encrypted (private.js).
+ * Another: every message is encrypted (line.js).
  *
  *   host:  Relay.host({ prefix, code: () => code, connect: send => seat, thin, onState })
  *          seat = { message(obj), close() }  (the game's own seat for one player)
@@ -43,7 +43,8 @@ const Relay = (() => {
   const packet = (head, body) => concat([Uint8Array.of(head), Uint8Array.from(varint(body.length)), body]);
 
   class Client {
-    constructor(url, onMessage, onState) {
+    constructor(url, onMessage, onState, line) {
+      this.line = line;
       this.url = url; this.onMessage = onMessage; this.onState = onState;
       this.ws = null; this.up = false; this.dead = false; this.subs = new Set(); this.queue = []; this.buf = new Uint8Array(0);
       this.pid = 1; this.tries = 0; this.ping = 0; this.out = this.in = Promise.resolve();
@@ -102,7 +103,7 @@ const Relay = (() => {
         const qos = (head >> 1) & 3, start = 2 + tl + (qos ? 2 : 0);
         const sealed = dec.decode(body.subarray(start));
         // in order, and silently without anything that does not open
-        this.in = this.in.then(() => Private.open(topic, sealed)).then(text => this.onMessage(topic, text)).catch(() => {});
+        this.in = this.in.then(() => this.line.open(topic, sealed)).then(text => this.onMessage(topic, text)).catch(() => {});
       }                                          // SUBACK, PINGRESP: nothing to do
     }
     sendSub(topic) {
@@ -112,7 +113,7 @@ const Relay = (() => {
     subscribe(topic) { if (this.subs.has(topic)) return; this.subs.add(topic); if (this.up) this.sendSub(topic); }
     // lossy: a snapshot that would wait behind a backlog is dropped, since the next one replaces it (a backlog is what turns a slow link into lag)
     publish(topic, text, lossy) {
-      this.out = this.out.then(() => Private.seal(topic, text)).then(sealed => this.put(topic, sealed, lossy)).catch(() => {});
+      this.out = this.out.then(() => this.line.seal(topic, text)).then(sealed => this.put(topic, sealed, lossy)).catch(() => {});
     }
     put(topic, text, lossy) {
       const p = packet(0x30, concat([str(topic), enc.encode(text)]));
@@ -162,7 +163,7 @@ const Relay = (() => {
       if (e.m && typeof e.m === "object") g.seat.message(e.m);
     };
     const state = () => o.onState && o.onState(clients.some(c => c.up));
-    const clients = URLS.map(u => { const c = new Client(u, null, () => state()); c.onMessage = onMessage(c); return c; });
+    const clients = URLS.map(u => { const c = new Client(u, null, () => state(), o.line); c.onMessage = onMessage(c); return c; });
     const listen = () => { base = topicFor(); clients.forEach(c => c.subscribe(base + "/h")); };
     listen();
     // a player who has gone quiet (closed the tab, lost the network) leaves their seat; the game keeps it for a while
@@ -186,7 +187,7 @@ const Relay = (() => {
   function guest(o) {
     const id = rid(), base = `${o.prefix}/${o.code}`;
     let chosen = null, done = false, last = 0, asked = 0, beat = 0, probe = 0, gated = false;
-    const clients = URLS.map(u => new Client(u, null, null));
+    const clients = URLS.map(u => new Client(u, null, (c, s) => { if (s !== "up" || chosen || done) return; o.onUp && o.onUp(); c.publish(base + "/h", JSON.stringify({ g: id, q: 1 })); }, o.line));
     const finish = () => { if (done) return; done = true; clearInterval(beat); clearInterval(probe); clients.forEach(c => c.close()); };
     const api = {
       send: m => { if (chosen && !done) chosen.publish(base + "/h", JSON.stringify({ g: id, m })); },
@@ -237,5 +238,15 @@ const Relay = (() => {
     return api;
   }
 
-  return { host, guest, Client, get urls() { return URLS; } };
+  /** Is somebody already hosting this lobby? Answers in about a second. */
+  function exists(o) {
+    return new Promise(resolve => {
+      let g = null, t = 0;
+      const end = v => { if (!g) return; clearTimeout(t); g.quiet(); g = null; resolve(v); };
+      g = guest({ prefix: o.prefix, code: o.code, line: o.line, first: null, deliver: () => {}, claim: () => { setTimeout(() => end(true)); return false; }, onUp: () => { clearTimeout(t); t = setTimeout(() => end(false), 1200); } });
+      t = setTimeout(() => end(false), 4000);
+    });
+  }
+
+  return { host, guest, exists, Client, get urls() { return URLS; } };
 })();
