@@ -94,20 +94,26 @@ const Table = (() => {
 
   // ---- the table: seats and connections. A client is {push(obj)}.
   class Room {
-    constructor(saved) {
+    constructor(saved, max = 6) {
+      this.max = max;
       Object.assign(this, saved || {code: word(6), seats: [], next: 1, wantx: 0, g: null});
+      this.v = Date.now();             // goes up with every change, also across a reload
       this.clients = new Map();        // client -> seat id, 0 = watching
       this.onChange = () => {};
     }
     save() { return {code: this.code, seats: this.seats, next: this.next, wantx: this.wantx, g: this.g}; }
     seat(id) { return this.seats.find(s => s.id === id); }
     clientOf(id) { for (const [c, s] of this.clients) if (s === id) return c; return null; }
-    broadcast() {
+    state() {
       let g = null;
       if (this.g) { const {busy, end, ...open} = this.g; g = open; }
       // Everybody gets the very same message: it holds no secrets.
-      const text = JSON.stringify({t: "s", code: this.code, host: 1, wantx: this.wantx, g,
-        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) ? 1 : 0])}), msg = JSON.parse(text);
+      return JSON.parse(JSON.stringify({t: "s", v: this.v, code: this.code, host: 1, wantx: this.wantx, g,
+        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) ? 1 : 0])}));
+    }
+    broadcast() {
+      this.v++;
+      const msg = this.state();
       for (const c of this.clients.keys()) c.push(msg);
       this.onChange(this);
     }
@@ -129,7 +135,8 @@ const Table = (() => {
     dropAbsent() { for (const s of [...this.seats]) if (!this.clientOf(s.id)) this.remove(s.id); }
     handle(c, m) {
       if (!m || typeof m !== "object") return;
-      if (m.t === "ping") return c.push({t: "pong"});
+      if (m.t === "ping") return c.push({t: "pong", v: this.v});
+      if (m.t === "sync") return this.clients.has(c) && c.push({...this.state(), sync: 1});
       try {
         if (m.t === "join" || m.t === "create") this.join(c, m);
         else if (m.t === "resume") {
@@ -146,13 +153,14 @@ const Table = (() => {
       }
     }
     join(c, m) {
+      const name = String(m.name || "");
+      if (!name) no("That callsign is not known here.");
+      const own = this.seats.find(s => s.name === name);
+      if (own) return this.clientOf(own.id) ? no("That callsign is already at the table.") : this.attach(c, own);
       if (this.g) no("That game has already started. You can watch it.");
-      let name = String(m.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 16);
-      if (!name) no("Please enter your name.");
       if (this.seats.length) this.dropAbsent();
-      if (this.seats.length >= 6) no("That table is full.");
-      const used = this.seats.map(s => s.colour), names = this.seats.map(s => s.name.toLowerCase()), base = name;
-      for (let n = 2; names.includes(name.toLowerCase()); n++) name = `${base.slice(0, 14)} ${n}`;
+      if (this.seats.length >= this.max) no("That table is full.");
+      const used = this.seats.map(s => s.colour);
       const s = {id: this.next++, name, token: word(16), colour: COLOURS.includes(m.colour) && !used.includes(m.colour) ? m.colour : COLOURS.find(q => !used.includes(q))};
       this.seats.push(s); this.attach(c, s);
     }

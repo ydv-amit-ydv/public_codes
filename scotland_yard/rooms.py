@@ -9,7 +9,7 @@ from engine import Game, Illegal
 COLOURS = ("red", "blue", "green", "yellow", "violet", "orange")
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 MAX_ROOMS = 5000
-IDLE_SECONDS = 30 * 60
+IDLE_SECONDS = 12 * 3600   # an abandoned table is kept this long
 
 
 def frame(obj):

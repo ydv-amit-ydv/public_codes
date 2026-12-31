@@ -4,8 +4,9 @@
  * and the computer's firewall never ask "allow ... on public / private
  * networks?", and it works on networks that block direct links.
  *
- * From Bumblebloom and The Last Garden (github.com/ydv-amit-ydv/games). One change
+ * From Bumblebloom and The Last Garden (github.com/ydv-amit-ydv/games). Changes
  * here: a player the host does not know, after a reload, is told to reconnect.
+ * Another: every message is encrypted (private.js).
  *
  *   host:  Relay.host({ prefix, code: () => code, connect: send => seat, thin, onState })
  *          seat = { message(obj), close() }  (the game's own seat for one player)
@@ -15,7 +16,6 @@
  * Topics: <prefix>/<CODE>/h        players -> host   {g, m} {g, q} {g, p} {g, x}
  *         <prefix>/<CODE>/g/<id>   host -> one player
  *         <prefix>/<CODE>/all      host -> every player on that broker at once
- * Anyone who knows the code can join the game anyway; nothing private is sent.
  */
 'use strict';
 
@@ -46,7 +46,8 @@ const Relay = (() => {
     constructor(url, onMessage, onState) {
       this.url = url; this.onMessage = onMessage; this.onState = onState;
       this.ws = null; this.up = false; this.dead = false; this.subs = new Set(); this.queue = []; this.buf = new Uint8Array(0);
-      this.pid = 1; this.tries = 0; this.ping = 0;
+      this.pid = 1; this.tries = 0; this.ping = 0; this.out = this.in = Promise.resolve();
+      this.heard = 0;
       this.open();
     }
     open() {
@@ -55,12 +56,25 @@ const Relay = (() => {
       try { ws = this.ws = new WebSocket(this.url, ["mqtt"]); } catch (e) { this.retry(); return; }
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
-        const body = concat([str("MQTT"), Uint8Array.of(4, 0x02, 0, 60), str("g" + rid())]);   // clean session, 60 s keep-alive
+        const body = concat([str("MQTT"), Uint8Array.of(4, 0x02, 0, 180), str("g" + rid())]);   // clean session, 180 s keep-alive (background tabs may only wake once a minute)
         ws.send(packet(0x10, body));
       };
-      ws.onmessage = e => this.read(new Uint8Array(e.data));
-      ws.onclose = () => { const was = this.up; this.up = false; clearInterval(this.ping); if (was) this.onState && this.onState(this, "down"); this.retry(); };
+      ws.onmessage = e => { if (this.ws !== ws) return; this.heard = Date.now(); this.read(new Uint8Array(e.data)); };
+      ws.onclose = () => { if (this.ws !== ws) return; const was = this.up; this.up = false; clearInterval(this.ping); if (was) this.onState && this.onState(this, "down"); this.retry(); };
       ws.onerror = () => {};
+    }
+    // A phone that slept can hold a socket that looks open but is dead. Ask, and
+    // if nothing at all comes back, start a new one.
+    check(wait) {
+      if (!this.up) return;
+      const asked = Date.now();
+      try { this.ws.send(Uint8Array.of(0xc0, 0)); } catch (e) {}
+      setTimeout(() => { if (this.up && !this.dead && this.heard < asked) this.reset(); }, wait);
+    }
+    reset() {
+      const old = this.ws; this.ws = null; this.up = false; clearInterval(this.ping); this.buf = new Uint8Array(0);
+      try { old.close(); } catch (e) {}
+      this.onState && this.onState(this, "down"); this.tries = 0; this.open();
     }
     retry() { if (this.dead) return; const wait = Math.min(8000, 800 * 2 ** this.tries++); setTimeout(() => this.open(), wait); }
     read(chunk) {
@@ -81,12 +95,14 @@ const Relay = (() => {
         this.up = true; this.tries = 0;
         this.subs.forEach(t => this.sendSub(t));
         const q = this.queue; this.queue = []; q.forEach(p => this.ws.send(p));
-        clearInterval(this.ping); this.ping = setInterval(() => { if (this.up) this.ws.send(Uint8Array.of(0xc0, 0)); }, 25000);
+        clearInterval(this.ping); this.ping = setInterval(() => this.check(10000), 25000);
         this.onState && this.onState(this, "up");
       } else if (type === 3) {                   // PUBLISH
         const tl = (body[0] << 8) | body[1], topic = dec.decode(body.subarray(2, 2 + tl));
         const qos = (head >> 1) & 3, start = 2 + tl + (qos ? 2 : 0);
-        this.onMessage(topic, dec.decode(body.subarray(start)));
+        const sealed = dec.decode(body.subarray(start));
+        // in order, and silently without anything that does not open
+        this.in = this.in.then(() => Private.open(topic, sealed)).then(text => this.onMessage(topic, text)).catch(() => {});
       }                                          // SUBACK, PINGRESP: nothing to do
     }
     sendSub(topic) {
@@ -96,6 +112,9 @@ const Relay = (() => {
     subscribe(topic) { if (this.subs.has(topic)) return; this.subs.add(topic); if (this.up) this.sendSub(topic); }
     // lossy: a snapshot that would wait behind a backlog is dropped, since the next one replaces it (a backlog is what turns a slow link into lag)
     publish(topic, text, lossy) {
+      this.out = this.out.then(() => Private.seal(topic, text)).then(sealed => this.put(topic, sealed, lossy)).catch(() => {});
+    }
+    put(topic, text, lossy) {
       const p = packet(0x30, concat([str(topic), enc.encode(text)]));
       if (this.up) { if (this.ws.bufferedAmount < (lossy ? 16e3 : 2e6)) this.ws.send(p); }
       else if (this.queue.length < 50) this.queue.push(p);
@@ -147,10 +166,15 @@ const Relay = (() => {
     const listen = () => { base = topicFor(); clients.forEach(c => c.subscribe(base + "/h")); };
     listen();
     // a player who has gone quiet (closed the tab, lost the network) leaves their seat; the game keeps it for a while
-    const sweep = setInterval(() => { const now = Date.now(); guests.forEach(g => { if (now - g.last > 20000) drop(g); }); }, 5000);
+    let swept = Date.now();
+    const sweep = setInterval(() => {
+      const now = Date.now(), slept = now - swept > 30000; swept = now;
+      if (slept) { guests.forEach(g => { g.last = now; }); return; }      // we were asleep, not they
+      guests.forEach(g => { if (now - g.last > 75000) drop(g); }); }, 5000);
     return {
       get up() { return clients.some(c => c.up); },
       retopic: () => { guests.forEach(drop); listen(); },     // the code changed before anyone joined
+      check: () => clients.forEach(c => c.check(3000)),
       close: () => { stopped = true; clearInterval(sweep); guests.forEach(drop); clients.forEach(c => c.close()); },
     };
   }
@@ -161,7 +185,7 @@ const Relay = (() => {
   // direct link and the relay never both take a seat.
   function guest(o) {
     const id = rid(), base = `${o.prefix}/${o.code}`;
-    let chosen = null, done = false, last = 0, beat = 0, probe = 0, gated = false;
+    let chosen = null, done = false, last = 0, asked = 0, beat = 0, probe = 0, gated = false;
     const clients = URLS.map(u => new Client(u, null, null));
     const finish = () => { if (done) return; done = true; clearInterval(beat); clearInterval(probe); clients.forEach(c => c.close()); };
     const api = {
@@ -189,8 +213,10 @@ const Relay = (() => {
           last = Date.now();
           beat = setInterval(() => {
             if (done) return;
+            const now = Date.now();
+            if (last >= asked) asked = now;                                    // the last question was answered
+            else if (now - asked > 15000) { finish(); o.closed && o.closed(); return; }   // the host has gone quiet
             c.publish(base + "/h", JSON.stringify({ g: id, p: 1 }));
-            if (Date.now() - last > 15000) { finish(); o.closed && o.closed(); }   // the host has gone quiet
           }, 4000);
           return;
         }
@@ -207,6 +233,7 @@ const Relay = (() => {
     probe = setInterval(ask, 2500); setTimeout(ask, 300);
     // no broker reachable from this network at all: say so, so the direct link can take over
     setTimeout(() => { if (!done && !chosen && !clients.some(c => c.up)) o.onNoRelay && o.onNoRelay(); }, 5000);
+    api.check = () => clients.forEach(c => c.check(3000));
     return api;
   }
 

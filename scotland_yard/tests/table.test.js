@@ -10,7 +10,7 @@ const ends = {};
 for (let round = 0; round < 500; round++) {
   const players = 2 + round % 5, room = new Table.Room();
   const cs = Array.from({length: players}, () => ({push(m) { if (m.t === "s") this.s = m; else if (m.t === "err") throw Error(m.m); }}));
-  cs.forEach((c, i) => room.handle(c, {t: i ? "join" : "create", name: "P"}));
+  cs.forEach((c, i) => room.handle(c, {t: i ? "join" : "create", name: "P" + i}));
   room.handle(cs[0], {t: "start"});
   const g = () => cs[0].s.g, xc = cs[g().xseat - 1];
   assert(g().pawns.length === Math.max(4, players - 1));

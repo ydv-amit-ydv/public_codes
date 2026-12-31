@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0d171c">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
 <title>Scotland Yard</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f2b93b'/%3E%3Cpath d='M10 9l12 14M22 9L10 23' stroke='%230d171c' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>:root{--bg:#0d171c;--panel:#122027;--raise:#1a2c35;--line:#28404b;--ink:#e8eff0;--dim:#93a9b1;--t:#f2b93b;--b:#2cc3a7;--u:#ff5d73;--x:#05090b;--go:#f2b93b}
@@ -65,6 +67,7 @@ h2{font-size:14px;font-weight:600;color:var(--dim);margin-bottom:8px}
 #foot{margin-top:auto;border:0!important;display:flex;justify-content:space-between;align-items:center;color:var(--dim);font-size:13px;padding-block:6px!important}
 #veil{position:fixed;inset:0;background:#0d171cd9;display:grid;place-items:center;overflow:auto;padding:16px}
 #card{width:min(440px,100%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;display:grid;gap:18px}
+#veil.shut{background:var(--bg)}#card form{display:grid;gap:18px}#card input[type=password]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:16px;width:100%}#card strong{color:var(--ink)}
 #card h1{font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-.01em}
 #card p{color:var(--dim)}
 #card label{display:grid;gap:6px;color:var(--dim);font-size:14px}
@@ -307,14 +310,84 @@ const Map2D = (() => {
   });
 })();
 
+// Online version only: the lock. This page is public, so it holds no key, no
+// callsign and nothing short enough to guess. VAULT has one sealed slot per
+// player; only the right callsign + 100-bit entry key opens it. Inside is the
+// group secret, which names the meeting place on the relays and encrypts every
+// message sent through them. make_keys.py fills the vault.
+const Private = (() => {
+  const VAULT = {"salt":"4d7cdfa4f0567c63697ae3b68fa1bea2","iterations":600000,"group":"3740e674b2bf46f6377cc64ce7a43ab0","slots":[["61f23b786d6ebd3c","e7e6f6b6bcddf96dd485158c","494cfb27e7ff1abda2bf8e60771626f9a1f563802babbc4648fcd129b6db67396fb7c44c794a3d05aba96380bb4e54ed4b09dfa95a36e4ef9c2fb85bace4eddfec4fa9a8eadf426042a41894df335fa0315589bbe31a92fa474c4ebf5554b066485693c75fddd43cf89e08f79d78058ffe11185ef9aabe5509b92974a5b0cfaf21547211836ab93529a40a3b44a667c5f45f721e4ebcaef27a1b91ebaed50e4e3f0b9ccb240817180bcede992de84f292b5547c1e1feb43c1ab7a8cfb93d101dbaa9011de9673851d86a6f0141b242af032cd3776dbb31bb1d40aae482e007e3514e0ff7cbd038aaa882929e9426aab1ea923585b28569e65ef106da91d87c49ec71fc10ea7898184bce4d6f00baf4fffa19f539b03a856466f7b545af8b7431a5e0bf3f6b9d57c09940e2ae785456360c3f96b9b2c736a49d59f5fb0fd74e8a25981657505f663b26e4eca92b3d12b8f77c3a16708dc2758656b1cebf59909d6facbc7b2d833187393e6179a12e054ddf58e32fcfb34226fe1dff010f34a5d90d69d671ff93afface9730372c25547b6d126ec135cf388a236bb47d6b0352af92db015d12f0df0590ed67e54692ab2596dd55ab5d7e3a09ef4b155810e8198a1c7667eaadd70686b3ec5549c9a49c9288350a79cc27888942124bc2c9cc2b5a286251de3c818b4dea2c5c6504c8e77fd5180f29c96c22c144e8c6bf19c83006d05ea125542b684568d40910f908b4b70ea60a3eb2164a68af2ec4d3fbf456068dfd4d7ebaec49ad4b7dd2ebf46b49fd12dc362de4a5aa6cf009ed63f4c9968c120a62b1bfb6079e4c2916aa00662414c4f4dc19f6d88a46da502bb48461121abf17a4c4d145d552b49bb1aa68d1c507c565ef950315306d6aabdaa8fc0317e256b0d37403cf400ce99537a7aa752a132c1b8e2e3eded992cde0358dad46906611a3353955"],["bafc0d645491f134","2d40bab8cd148054ca351e5e","add25428eee84ad0b20c22cb2fec6b7286ed7bf74e79d72f553dd57f9a3c7ced22053076f3e2f2695676faa632f932f08fa5983c2df9e45fcb7257758e13f800c36fe570b838c363a56b571019bd4c2d6e3d6e372510080cce619f67b2b4b71e8aab1a0b533801cb092221fafe8d0b40d7a9601508fc2ed0f33b9078d01918f6a2dd08704bd502638523d8bbbd47fbcbfa30cd47baa576f2c8ffa96f61c844749b6c5fcb5e1f59550d3fbc6228d56e1f1b51a4f1c90dfa941543dd59375f5e7666b4c9a6a6ed160b144ce10f1a6b34b23d44463c3339c186ce40050677fbd4c861f8bef077142e9cca1b58a351dbf55d4b815de455453ce1ef86426900a57a76e5b61e80a903a7c35247da01e3b8cab64d015cefcc940f78b9159feb50d1f734ac2b2ad5df726c3d4661eea0d51740e2f95ef42ae64fda4473008c6a6fd8a83624ab7b578c2f96951365194f2ab11bb8ba77cf87690bf90292fd4aebbdb24a5481fa0ce799066682f1243a6558e752be651f4f02f6d62d985c3c9f886dddc7a07d78c938223843461465d7f102180834f617a7a115042aab840494ddf270c22fad671711dcca0ec9ad0ae2fbddfe5cafd96861e6569923166973f865e12124683ac9c7d7c89433662366980df6bf7c220aedf5d20b4959dd49982daf15ea9ad52738460a35af5da30d760edb4f7e5a25bfe12283b0b5fa5eff1b686b8130a26fc5be7004e2cec106856a2b7f40b198fd1dc11e7d648d8f557b0fff8e03e77084a3d005f7665bb480d0252c53b2e098f227ea3a16eaefd76bec66aeafd4e4980466755e22bfce6fa61731b155f5dadee3fad6cb96c91d8377cbd22978a65d4d9ae4393881711ddfcf5572cdf8e5cbc725b5f8a97e8d77acad828cf75c43e2a855bd9025951f1914c46deaa07c808732fb4c1289b78c587b70f26dbee0c942f54ab10ab0742e01c6ab"],["1af199e9afd9dd7a","6668637e40c15cc9fb9edc99","9ad0686ff018a5832115eb6ff4518edc0fe864429b8eff5445851c844339f51ec434bcc01443dd7f1dcfa40b88c015c0bfc0179d045fef19a4b5a285ed9fe607e2d4d3a27ffbcc6673852d44ed5c3d49d26b9fcb3cb3041c385d8dbd5cce1364f8618e372278027eb0703df58527596b4fe97a6e7a1401ef106812b5405cb15a2df3088ddf96d926d37ba38b6093843d363fa4db8c309d5e262330d3afad45a5127a4239cb1daa59cfc9ae0001b7eb267d3ce82a3d462e36d1abc4445ad7d4e08207fb95fbf0d280456bbc467ad28ff1cf9a2c8217ed8a9cb1b56dbc5dbe8b5426bb8b09dd0c3fc1f59617d8fc935ea46a9abe5f05dcb2dbd100aa226e441e2790a3118cee0c32806eaf70eb5c20efd3254290e6a617defcaa34da99c047da50f23aeef824bf3327cf64705d4f8fc5a5b2ee260fec81d838e5d0697e36310b089557f88bcf4bb7961bfb1cbdb6d42c01b9ed0e78cc3e80d00e593769d48039a5a15573fae03882112c4819743483a491e75e363974c697e9027f3575fbb5925979069fbf5fca46581bbf5d24d2aa58f15f3fc5ef2d7d8d1e42af416c4b836fa8db7bda93a3540dd8e8212fc40e0e26346676787c81aebb0896662b6ead9f5c3efc32fd5fe1b6cb97339deae5159619868f77f90443eff48ef7f8963c46d4057b9aca934a3067cc39bd7bd4393f6ace71d0ede557c2d173bd9009f6d6b3f33b29b02a7e66401e03c687989acc52138856fe8e3922110bc6cd5e638fa1d24f8b95956c9b2728043b1beac4d91eae841293d354e556fbc9b04c36c9b7429e0933adbe203f09647d6d3445cc51a983914e72748dc2f42795e5eff28905582f0267a65f2ba4256babcdfdb2c0268273cde6c6de0fd50f984534f2ddf0959167115fccdff62bbdc3e72a9fa3c628b6c843e9d5aba72fa7da9adc328c23b62485a60f6b9b12b19d1083c6dad4"],["c967d176f1f6bf4e","13bab71ff2bb36102f2c5447","9301608a71827767b236070b1bb07ffb4dac85734e2bfcf0b6e830d05500a8047d4c72ab26513dcda6504cfb46407df6c41fd703001772e5ffccee2adf99a07b183734196ed6d1dc6e9af28302293f3d763bdbc20f44700b156178ef0ee1242ef1a560cd5bd9cbdae6b3be96915cd2b441d5ea52418ae7dfc922e5260dc86982be21cb1e0523a90b2c70a20dffbfb4727aff52aa3e69ca303d7941cdf10675fdb20bdfe28226c1a0ddd0e2299949f54e4eb608b0a34e7009e6b81a02bb7f87a65330b43bdafd6401b8288a4f1110c76ecea30edcf01dc85a550443212ae2a7737db49dcab92990ea4f9a5335ebc189f439672f97f2c855e8b3ff54efc4a33bfaf21742d23b437c81097d044b795895853c6d5d2aad3c3892320154df6f6ffb553bc9e58fdb9cc4429ee478dde076b553d48bc717f6b66944590920ff32da97286f1092acaa4e16fdb56606b8d1fbdce3772ebdbf486eac4cdcb0bc75948baa8fbdb01d151b4b345ee54aff0f17649c6e74bcc6c590860566b82dfd01dae4905086f1ea57598a63e33f775e51f122ac4590302fc64716746cbcae46052d361ccfd5aa0a5cd7055a3f1ec98bfcc0c0822721b8fa1a83fdb209d8e304563ff49cf89afed27b0ed194e1e3f248bc1426cfc1da6ec3b4ecec9cf603615d7ddd31bc365e95690b905cac18b72b02da632464a27a156eb84aa0448f3cac8a9c00b771ec8b2eea0bfaac3555babb59d7d6f343e28635ed4c4d782ad6b98c1bb50b59b725a46526169af8b330b9370cedf1496ac3cace92e3635f2c4ab95638c077c50ba42a044548a920bb5c9bd9aa4f34d6a35ae551d45fb23561665632948356a0b46e5bcb4ddbc0f42ddf8296aa54d394d39a21d91f4ad04b98719488ca68c1ff24afc89904baa968456c65883be39bfe786c2f2a7ca5c60a93518d0f4b062f2319e442e7887c17d857da"],["113a512c678d7784","121c548fd6af86da46b8d574","cc96719d3d4af7dfa1ef978de1156a34f2971c80286c07eb05de0e3ed3383fc345b9eb917aeebde15cec15d8c542f7822129c8fd01a2669066fe1ed8b13167fea2daac7d745564a47adc93bf23568d54d8432b45d1c61fc849d6d9e28727f210a0a840f3cfc4b2a3ceeb3961e058151a26a081f7d466064436cac5dfefe533c4328cd30f0c0a71b09425c7e839aae7402077d254885037362970bc6658095a9215235e21cfd30fa95f95559735609280a2ffef9cea97880f5026add3fdf412916c7fc45f9f768453b9025fc11cd7ba831be419d872e6feada1495bd803f12b643d255d7496e581639001712fa940b1958cb2eb55a8361ed68637bef997edeabf1ccac9d01dc16cfda503e31598e22a73b4820548188aae65327a9c8d1be3e2fe2ce2e55bb407c58aac4c14f40f4169eba3994e166e6d3eb6acf20ae92093d1c7c37b9750133847c990d8b7f7a4b08da06ba2b0fa66b5bec101f1d9181df54a795520f3f01edb28e509452e001a55f466f4d2521f04a7d849ad9381233b1f4f8decfbbeeae9f3c6a0dc76b74285738827b3be84bb99e2680a7b5db395069e72dd0100fd74afb1786eb31082638f9b9d57f5fe77e47095d32a472f3ea47e20065daa617e558dfba0a9401a70f941bc9ac185ad5c6d3542da6c8ee852683d99d3bbd6407d3eb4040766ce8411644ee87a1710e9d6b2f445884b36a882ce0fb2b19db05db5ce9f2dade7f02dd5a8203bb91bca5edb684370f4c90edfc1a94670d3d268d5e715726892ccab83e5f97596828c95d3108ab2a74efee23f414092df1e99a01a9a6b200f6c1671f008ae9defaefae77cf4924c4f033142450b77b0e88ec3a34d376d9ab215ffef0b82233fb38ab75d5c8e30736a49153fbfe89aebf28a809cb5b56fd2538bf4ebfce7abefaddae14c03099821ecf42f7d3ff3da7aad73dd81a5dcd2c1aba2ac"],["0d55f5d6f427682b","b63dbf3f7898c06dfe469c09","c1310dc7bcb05f91b9abcd7f127652e9a6890b6ef16294410fd888302c87856caae72e1a5c7f25eeb81eae01abc3884b0aae5e6773760f7f62227e60538eb5eec95f7d0b9897cc60f0c55f5931a4f262d1c0b0d3ac952c82c31fe6e76987c2d7ae055364b11956e8083109d10df78bf7457e74e903b4311bb641ed74aadaa523af7ea99c19f393c54a3822d4485f1fab9122c4ed386bc408919ea55ccc305ffc20b58a10e92bf5e738f30fdb00e570bf658f66a4560a187db8bce65329e8426eb17629aadbd68159ffc36ee1e5a3677783fb7027585ec54b4e07cceac7069202acd4642c24d7f2d12b6395b25894428ed35d67fac53e2e6c1e9b5044cf0153315b654e6093f97c5e65e8f92dcab54869b1921e72ce16f1ed98b814f05d6e7405e91e26bebc08194b4b3e05d1bdfbfe7cfedd063d772b890a19b4f8f9eba56977653e7a3187e0060d9c1dee576210a654b547ba0740619ed5ee3ead68230b1ad4551737942e5f520d35071ecc37783e4bc747653a3ec8874a455a4c914516940b3067324cf486b6af64d4ad7396c8cf73078699fc2011b9dafd98980ba2613aec3c579a3e0946aed0fea91bb75e40c0184ea4326fc6963458f6dd76cabfbc956a0d3420d3d9c081ad8302cdf341e6cb546fbd33190099b6f8f55de230e6f412cfd51fb402c6db6bf45429c2578388b0316f9541ccecafee2777f96d9e04b4f53cf7affa860f4721e319b1886e43fb6843212e9640ff8ee4319bf0f4f2ceba7f4ef769b97499e606b62530ebf30193a4518d26aba9e429fd2c84677137b2640d1c355a420c3c8737a945cc4bf1565dbf362a9017be4cb853392377bcaa45031d2e2bb064787587df5cc5ec5b9681a115e175594689adac7e339d15741368e09bca8940a65fb73d5bd744e193a665ff97449ec33ab52d2a416c7fff54423156326e3b0d1c575e39731d24"]]};
+  const enc = new TextEncoder(), dec = new TextDecoder(), sub = crypto.subtle;
+  const hex = b => [...new Uint8Array(b)].map(v => v.toString(16).padStart(2, "0")).join("");
+  const unhex = s => Uint8Array.from(s.match(/../g) || [], v => parseInt(v, 16));
+  const sha = async t => hex(await sub.digest("SHA-256", enc.encode(t)));
+  const aes = raw => sub.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const cleanName = t => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const cleanKey = t => t.toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1").replace(/[^A-Z0-9]/g, "");
+  const api = {ready: false, max: VAULT.slots.length, name: "", pass: "", topic: ""};
+  let key = null, roster = {};
+  const mine = hex(crypto.getRandomValues(new Uint8Array(8))), seen = new Map();
+  let count = 0;
+
+  async function use(p) {
+    key = await aes(unhex(p.group)); roster = p.roster;
+    api.topic = "g" + (await sha("topic:" + p.group)).slice(0, 32);
+    api.name = p.callsign; api.pass = p.pass; api.ready = true;
+  }
+  const put = (s, v) => { try { v ? s.setItem("sy-vault", v) : s.removeItem("sy-vault"); } catch {} };
+  /** Callsign and entry key -> true if they open a slot. Slow on purpose. */
+  api.unlock = async (callsign, entry, remember) => {
+    const base = await sub.importKey("raw", enc.encode(cleanName(callsign) + "\n" + cleanKey(entry)), "PBKDF2", false, ["deriveBits"]);
+    const bits = hex(await sub.deriveBits({name: "PBKDF2", hash: "SHA-256", salt: unhex(VAULT.salt), iterations: VAULT.iterations}, base, 256));
+    const id = (await sha("id:" + bits)).slice(0, 16), slot = VAULT.slots.find(s => s[0] === id);
+    if (!slot) return false;
+    let text;
+    try { text = dec.decode(await sub.decrypt({name: "AES-GCM", iv: unhex(slot[1])}, await aes(unhex(await sha("key:" + bits))), unhex(slot[2]))); } catch { return false; }
+    await use(JSON.parse(text));
+    put(sessionStorage, text); put(localStorage, remember ? text : null);
+    return true;
+  };
+  api.restore = async () => {
+    for (const s of [sessionStorage, localStorage]) try {
+      const t = s.getItem("sy-vault"); if (!t) continue;
+      const p = JSON.parse(t);
+      // Keys that have been replaced stop working on remembered devices too.
+      if (VAULT.group !== (await sha("check:" + p.group)).slice(0, 32)) { put(s, null); continue; }
+      await use(p); return true;
+    } catch {}
+    return false;
+  };
+  api.lock = () => { put(sessionStorage, null); put(localStorage, null); };
+  /** Which callsign does this pass belong to? */
+  api.who = async pass => roster[await sha("pass:" + String(pass))] || "";
+
+  // ---- relay messages: AES-GCM, tied to their topic, each accepted only once
+  api.seal = async (topic, text) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const body = await sub.encrypt({name: "AES-GCM", iv, additionalData: enc.encode(topic)}, key, enc.encode(JSON.stringify([mine, ++count, text])));
+    let s = ""; for (const b of iv) s += String.fromCharCode(b);
+    for (const b of new Uint8Array(body)) s += String.fromCharCode(b);
+    return btoa(s);
+  };
+  api.open = async (topic, data) => {
+    const raw = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    const [from, n, text] = JSON.parse(dec.decode(await sub.decrypt({name: "AES-GCM", iv: raw.subarray(0, 12), additionalData: enc.encode(topic)}, key, raw.subarray(12))));
+    if (n <= (seen.get(from) || 0)) throw Error("replayed");
+    seen.set(from, n);
+    return text;
+  };
+  return api;
+})();
+
 /* Relay: game messages through a public MQTT broker, over an ordinary secure
  * WebSocket - the same kind of connection any web page makes. Unlike a direct
  * browser-to-browser link (WebRTC) it opens no network ports, so the browser
  * and the computer's firewall never ask "allow ... on public / private
  * networks?", and it works on networks that block direct links.
  *
- * From Bumblebloom and The Last Garden (github.com/ydv-amit-ydv/games). One change
+ * From Bumblebloom and The Last Garden (github.com/ydv-amit-ydv/games). Changes
  * here: a player the host does not know, after a reload, is told to reconnect.
+ * Another: every message is encrypted (private.js).
  *
  *   host:  Relay.host({ prefix, code: () => code, connect: send => seat, thin, onState })
  *          seat = { message(obj), close() }  (the game's own seat for one player)
@@ -324,7 +397,6 @@ const Map2D = (() => {
  * Topics: <prefix>/<CODE>/h        players -> host   {g, m} {g, q} {g, p} {g, x}
  *         <prefix>/<CODE>/g/<id>   host -> one player
  *         <prefix>/<CODE>/all      host -> every player on that broker at once
- * Anyone who knows the code can join the game anyway; nothing private is sent.
  */
 'use strict';
 
@@ -355,7 +427,8 @@ const Relay = (() => {
     constructor(url, onMessage, onState) {
       this.url = url; this.onMessage = onMessage; this.onState = onState;
       this.ws = null; this.up = false; this.dead = false; this.subs = new Set(); this.queue = []; this.buf = new Uint8Array(0);
-      this.pid = 1; this.tries = 0; this.ping = 0;
+      this.pid = 1; this.tries = 0; this.ping = 0; this.out = this.in = Promise.resolve();
+      this.heard = 0;
       this.open();
     }
     open() {
@@ -364,12 +437,25 @@ const Relay = (() => {
       try { ws = this.ws = new WebSocket(this.url, ["mqtt"]); } catch (e) { this.retry(); return; }
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
-        const body = concat([str("MQTT"), Uint8Array.of(4, 0x02, 0, 60), str("g" + rid())]);   // clean session, 60 s keep-alive
+        const body = concat([str("MQTT"), Uint8Array.of(4, 0x02, 0, 180), str("g" + rid())]);   // clean session, 180 s keep-alive (background tabs may only wake once a minute)
         ws.send(packet(0x10, body));
       };
-      ws.onmessage = e => this.read(new Uint8Array(e.data));
-      ws.onclose = () => { const was = this.up; this.up = false; clearInterval(this.ping); if (was) this.onState && this.onState(this, "down"); this.retry(); };
+      ws.onmessage = e => { if (this.ws !== ws) return; this.heard = Date.now(); this.read(new Uint8Array(e.data)); };
+      ws.onclose = () => { if (this.ws !== ws) return; const was = this.up; this.up = false; clearInterval(this.ping); if (was) this.onState && this.onState(this, "down"); this.retry(); };
       ws.onerror = () => {};
+    }
+    // A phone that slept can hold a socket that looks open but is dead. Ask, and
+    // if nothing at all comes back, start a new one.
+    check(wait) {
+      if (!this.up) return;
+      const asked = Date.now();
+      try { this.ws.send(Uint8Array.of(0xc0, 0)); } catch (e) {}
+      setTimeout(() => { if (this.up && !this.dead && this.heard < asked) this.reset(); }, wait);
+    }
+    reset() {
+      const old = this.ws; this.ws = null; this.up = false; clearInterval(this.ping); this.buf = new Uint8Array(0);
+      try { old.close(); } catch (e) {}
+      this.onState && this.onState(this, "down"); this.tries = 0; this.open();
     }
     retry() { if (this.dead) return; const wait = Math.min(8000, 800 * 2 ** this.tries++); setTimeout(() => this.open(), wait); }
     read(chunk) {
@@ -390,12 +476,14 @@ const Relay = (() => {
         this.up = true; this.tries = 0;
         this.subs.forEach(t => this.sendSub(t));
         const q = this.queue; this.queue = []; q.forEach(p => this.ws.send(p));
-        clearInterval(this.ping); this.ping = setInterval(() => { if (this.up) this.ws.send(Uint8Array.of(0xc0, 0)); }, 25000);
+        clearInterval(this.ping); this.ping = setInterval(() => this.check(10000), 25000);
         this.onState && this.onState(this, "up");
       } else if (type === 3) {                   // PUBLISH
         const tl = (body[0] << 8) | body[1], topic = dec.decode(body.subarray(2, 2 + tl));
         const qos = (head >> 1) & 3, start = 2 + tl + (qos ? 2 : 0);
-        this.onMessage(topic, dec.decode(body.subarray(start)));
+        const sealed = dec.decode(body.subarray(start));
+        // in order, and silently without anything that does not open
+        this.in = this.in.then(() => Private.open(topic, sealed)).then(text => this.onMessage(topic, text)).catch(() => {});
       }                                          // SUBACK, PINGRESP: nothing to do
     }
     sendSub(topic) {
@@ -405,6 +493,9 @@ const Relay = (() => {
     subscribe(topic) { if (this.subs.has(topic)) return; this.subs.add(topic); if (this.up) this.sendSub(topic); }
     // lossy: a snapshot that would wait behind a backlog is dropped, since the next one replaces it (a backlog is what turns a slow link into lag)
     publish(topic, text, lossy) {
+      this.out = this.out.then(() => Private.seal(topic, text)).then(sealed => this.put(topic, sealed, lossy)).catch(() => {});
+    }
+    put(topic, text, lossy) {
       const p = packet(0x30, concat([str(topic), enc.encode(text)]));
       if (this.up) { if (this.ws.bufferedAmount < (lossy ? 16e3 : 2e6)) this.ws.send(p); }
       else if (this.queue.length < 50) this.queue.push(p);
@@ -456,10 +547,15 @@ const Relay = (() => {
     const listen = () => { base = topicFor(); clients.forEach(c => c.subscribe(base + "/h")); };
     listen();
     // a player who has gone quiet (closed the tab, lost the network) leaves their seat; the game keeps it for a while
-    const sweep = setInterval(() => { const now = Date.now(); guests.forEach(g => { if (now - g.last > 20000) drop(g); }); }, 5000);
+    let swept = Date.now();
+    const sweep = setInterval(() => {
+      const now = Date.now(), slept = now - swept > 30000; swept = now;
+      if (slept) { guests.forEach(g => { g.last = now; }); return; }      // we were asleep, not they
+      guests.forEach(g => { if (now - g.last > 75000) drop(g); }); }, 5000);
     return {
       get up() { return clients.some(c => c.up); },
       retopic: () => { guests.forEach(drop); listen(); },     // the code changed before anyone joined
+      check: () => clients.forEach(c => c.check(3000)),
       close: () => { stopped = true; clearInterval(sweep); guests.forEach(drop); clients.forEach(c => c.close()); },
     };
   }
@@ -470,7 +566,7 @@ const Relay = (() => {
   // direct link and the relay never both take a seat.
   function guest(o) {
     const id = rid(), base = `${o.prefix}/${o.code}`;
-    let chosen = null, done = false, last = 0, beat = 0, probe = 0, gated = false;
+    let chosen = null, done = false, last = 0, asked = 0, beat = 0, probe = 0, gated = false;
     const clients = URLS.map(u => new Client(u, null, null));
     const finish = () => { if (done) return; done = true; clearInterval(beat); clearInterval(probe); clients.forEach(c => c.close()); };
     const api = {
@@ -498,8 +594,10 @@ const Relay = (() => {
           last = Date.now();
           beat = setInterval(() => {
             if (done) return;
+            const now = Date.now();
+            if (last >= asked) asked = now;                                    // the last question was answered
+            else if (now - asked > 15000) { finish(); o.closed && o.closed(); return; }   // the host has gone quiet
             c.publish(base + "/h", JSON.stringify({ g: id, p: 1 }));
-            if (Date.now() - last > 15000) { finish(); o.closed && o.closed(); }   // the host has gone quiet
           }, 4000);
           return;
         }
@@ -516,6 +614,7 @@ const Relay = (() => {
     probe = setInterval(ask, 2500); setTimeout(ask, 300);
     // no broker reachable from this network at all: say so, so the direct link can take over
     setTimeout(() => { if (!done && !chosen && !clients.some(c => c.up)) o.onNoRelay && o.onNoRelay(); }, 5000);
+    api.check = () => clients.forEach(c => c.check(3000));
     return api;
   }
 
@@ -618,20 +717,26 @@ const Table = (() => {
 
   // ---- the table: seats and connections. A client is {push(obj)}.
   class Room {
-    constructor(saved) {
+    constructor(saved, max = 6) {
+      this.max = max;
       Object.assign(this, saved || {code: word(6), seats: [], next: 1, wantx: 0, g: null});
+      this.v = Date.now();             // goes up with every change, also across a reload
       this.clients = new Map();        // client -> seat id, 0 = watching
       this.onChange = () => {};
     }
     save() { return {code: this.code, seats: this.seats, next: this.next, wantx: this.wantx, g: this.g}; }
     seat(id) { return this.seats.find(s => s.id === id); }
     clientOf(id) { for (const [c, s] of this.clients) if (s === id) return c; return null; }
-    broadcast() {
+    state() {
       let g = null;
       if (this.g) { const {busy, end, ...open} = this.g; g = open; }
       // Everybody gets the very same message: it holds no secrets.
-      const text = JSON.stringify({t: "s", code: this.code, host: 1, wantx: this.wantx, g,
-        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) ? 1 : 0])}), msg = JSON.parse(text);
+      return JSON.parse(JSON.stringify({t: "s", v: this.v, code: this.code, host: 1, wantx: this.wantx, g,
+        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) ? 1 : 0])}));
+    }
+    broadcast() {
+      this.v++;
+      const msg = this.state();
       for (const c of this.clients.keys()) c.push(msg);
       this.onChange(this);
     }
@@ -653,7 +758,8 @@ const Table = (() => {
     dropAbsent() { for (const s of [...this.seats]) if (!this.clientOf(s.id)) this.remove(s.id); }
     handle(c, m) {
       if (!m || typeof m !== "object") return;
-      if (m.t === "ping") return c.push({t: "pong"});
+      if (m.t === "ping") return c.push({t: "pong", v: this.v});
+      if (m.t === "sync") return this.clients.has(c) && c.push({...this.state(), sync: 1});
       try {
         if (m.t === "join" || m.t === "create") this.join(c, m);
         else if (m.t === "resume") {
@@ -670,13 +776,14 @@ const Table = (() => {
       }
     }
     join(c, m) {
+      const name = String(m.name || "");
+      if (!name) no("That callsign is not known here.");
+      const own = this.seats.find(s => s.name === name);
+      if (own) return this.clientOf(own.id) ? no("That callsign is already at the table.") : this.attach(c, own);
       if (this.g) no("That game has already started. You can watch it.");
-      let name = String(m.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 16);
-      if (!name) no("Please enter your name.");
       if (this.seats.length) this.dropAbsent();
-      if (this.seats.length >= 6) no("That table is full.");
-      const used = this.seats.map(s => s.colour), names = this.seats.map(s => s.name.toLowerCase()), base = name;
-      for (let n = 2; names.includes(name.toLowerCase()); n++) name = `${base.slice(0, 14)} ${n}`;
+      if (this.seats.length >= this.max) no("That table is full.");
+      const used = this.seats.map(s => s.colour);
       const s = {id: this.next++, name, token: word(16), colour: COLOURS.includes(m.colour) && !used.includes(m.colour) ? m.colour : COLOURS.find(q => !used.includes(q))};
       this.seats.push(s); this.attach(c, s);
     }
@@ -746,6 +853,8 @@ class OnlineSocket {
   drop() {
     clearTimeout(this.timer);
     if (this.room) { this.relay.close(); this.room = null; }
+    if (this.free) { this.free(); this.free = null; }
+    clearTimeout(this.wait);
     if (this.link) { const l = this.link; this.link = null; l.close(); }
   }
 
@@ -754,15 +863,15 @@ class OnlineSocket {
     let m = JSON.parse(text);
     if (m.t === "create") return this.host(null, m);
     if (m.t === "join" || m.t === "watch" || m.t === "resume") {
-      let saved = null; try { saved = JSON.parse(sessionStorage.getItem("sy-table")); } catch {}
-      if (m.t === "resume" && saved && saved.code === m.code) return this.host(saved, m);
+      let saved = null; try { saved = JSON.parse(localStorage.getItem("sy-table")); } catch {}
+      if (m.t === "resume" && saved && saved.code === m.code) return this.reopen(saved, m);
       return this.guest(m);
     }
     if (m.t === "ping" && !this.room && !this.link) return;
     if (m.t === "leave" && this.room) {
       // The game lives in this tab, so it ends for everybody.
       for (const c of this.room.clients.keys()) if (c !== this.self) c.push({t: "gone"});
-      try { sessionStorage.removeItem("sy-table"); } catch {}
+      try { localStorage.removeItem("sy-table"); } catch {}
       this.self = null; setTimeout(() => this.drop(), 300); return;
     }
     if (m.t === "mv" && this.g && this.g.xseat === this.me) {
@@ -771,53 +880,90 @@ class OnlineSocket {
       m = {t: "mv", k: m.k, d: m.d, at: Table.SURFACE.includes(s.path.length) ? m.to : 0};
     }
     this.pass(m);
+    // No answer to a move: ask how things stand. Relays may lose a message.
+    if (m.t === "mv" || m.t === "start") { clearTimeout(this.wait); this.wait = setTimeout(() => this.pass({t: "sync"}), 3000); }
     if (m.t === "leave") this.drop();
   }
   pass(m) { if (this.room) this.room.handle(this.self, m); else if (this.link) this.link.send(m); }
 
   // ---- this tab runs the game
+  // The game is saved in this browser, so it survives a reload, a crash or a closed
+  // tab. The lock makes sure only one tab runs it, and keeps browsers from freezing it.
+  async claim(code) {
+    if (!navigator.locks) return true;
+    const waitFor = () => new Promise(done => {
+      navigator.locks.request("sy-" + code, {ifAvailable: true}, lock => {
+        if (!lock) return done(false);
+        return new Promise(free => { this.free = free; done(true); });
+      }).catch(() => done(true));
+    });
+    for (let i = 0; i < 5; i++) {               // a reloading tab needs a moment to let go
+      if (await waitFor()) return true;
+      await new Promise(r => setTimeout(r, 200));
+    }
+    return false;
+  }
+  async reopen(saved, first) {
+    if (await this.claim(saved.code)) { if (this.readyState === 1) this.host(saved, first); }
+    else this.guest(first);
+  }
   host(saved, first) {
-    this.drop();
-    const room = this.room = new Table.Room(saved);
-    room.onChange = r => { try { sessionStorage.setItem("sy-table", JSON.stringify(r.save())); } catch {} };
+    if (!saved) this.drop();
+    const room = this.room = new Table.Room(saved, Private.max);
+    room.onChange = r => { try { localStorage.setItem("sy-table", JSON.stringify(r.save())); } catch {} };
     this.self = {push: m => { const copy = JSON.stringify(m); queueMicrotask(() => this.take(JSON.parse(copy))); }};
     this.relay = Relay.host({
-      prefix: OnlineSocket.PREFIX, code: () => room.code,
+      prefix: Private.topic, code: () => room.code,
       connect: o => {
         const c = {push: o.send};
         return {message: m => {
           const entering = m.t === "join" || m.t === "resume" || m.t === "watch";
           if (!entering && m.t !== "ping" && !room.clients.has(c)) return o.kick();   // knows us from before a reload
-          if (m.t !== "create") room.handle(c, m);
+          if (m.t === "create") return;
+          if (m.t !== "join") return room.handle(c, m);
+          // The callsign comes from the pass, never from what the browser claims.
+          Private.who(m.pass).then(name => room.handle(c, {...m, name}));
         }, close: () => room.gone(c, false)};
       },
     });
-    room.handle(this.self, first);
+    if (!saved) this.claim(room.code);
+    room.handle(this.self, {...first, name: Private.name});
     setTimeout(() => { if (this.room === room && !this.relay.up) this.give({t: "err", m: "No relay answers. Others cannot join from here yet."}); }, 8000);
   }
   // ---- the game runs in somebody else's tab
   guest(first) {
     this.drop();
     const l = this.link = Relay.guest({
-      prefix: OnlineSocket.PREFIX, code: String(first.code || "").toUpperCase(), first,
+      prefix: Private.topic, code: String(first.code || "").toUpperCase(), first,
       deliver: m => { clearTimeout(this.timer); if (this.link === l) this.take(m); },
       closed: () => { if (this.link === l) { this.link = null; this.close(); } },
       onNoRelay: () => this.give({t: "err", m: "No relay answers on this network. Try another one."}),
     });
-    // A host who reloads needs a moment, so keep a seat's claim alive longer.
-    this.timer = setTimeout(() => { if (this.link === l) { this.drop(); this.give({t: "gone"}); } }, first.t === "resume" && !first.soft ? 45000 : 12000);
+    // Somebody who already has a seat keeps trying for as long as it takes: the
+    // host's phone may be asleep. Everybody else hears soon that nobody answers.
+    const keep = first.t === "resume" && !first.soft;
+    this.timer = setTimeout(() => {
+      if (this.link !== l) return;
+      if (keep) return this.close();
+      this.drop(); this.give({t: "gone"});
+    }, keep ? 20000 : 12000);
   }
 
   // ---- to the page
   take(m) {
     if (m.t === "you") this.me = m.id;
     else if (m.t === "err") this.fresh = true;
+    else if (m.t === "pong") { if (this.v && m.v !== this.v) this.pass({t: "sync"}); }
     else if (m.t === "s") {
+      clearTimeout(this.wait); this.v = m.v;
+      if (m.sync) this.fresh = true;           // the full truth, asked for after our last move
       this.g = m.g;
       if (m.g && this.me && m.g.xseat === this.me && m.g.turn !== "over" && !this.fill(m.g)) return;
     }
     this.give(m);
   }
+  /** The page is back in view: find out at once whether the connection still lives. */
+  check() { if (this.relay && this.room) this.relay.check(); if (this.link) { this.link.check(); this.pass({t: "sync"}); } }
   /** Add what only Mr. X knows. False = an old state from before our last move. */
   fill(g) {
     const s = Secret.get(g), n = g.log.length;
@@ -841,7 +987,6 @@ class OnlineSocket {
     if (this.sent !== key) { this.sent = key; queueMicrotask(() => this.pass(m)); }
   }
 }
-OnlineSocket.PREFIX = "ydv-scotland-yard/v1";
 
 // Lobby, turns and panel. Legal moves are worked out here so a tap answers at
 // once; the server checks every move and has the last word.
@@ -886,12 +1031,13 @@ function connect() {
     retry = 0; $("net").textContent = "Connected"; ping();
     const code = location.hash.slice(1).toUpperCase();
     let old = null; try { old = JSON.parse(store.get("seat")); } catch {}
+    if (session && !S) back();
     if (session) send(session.token ? {t: "resume", ...session} : {t: "watch", code: session.code});
     else if (old && (!code || old.code === code)) send({t: "resume", soft: 1, ...old});
   };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.t === "s") { S = m; busy = false; render(); }
+    if (m.t === "s") { S = m; busy = false; render(); stayAwake(); }
     else if (m.t === "you") {
       me = m.id; remember({code: m.code, token: m.token}); history.replaceState(null, "", "#" + m.code);
     }
@@ -904,11 +1050,24 @@ function connect() {
     else if (m.t === "bye") { ws.onclose = null; ws.close(); S = null; $("panel").hidden = true; $("veil").hidden = false; part("card", "bye", () => [h("h1", {}, "Opened in another tab"), h("p", {}, "This game carries on there."), h("button", {className: "go", onclick: () => location.reload()}, "Play here instead")]); }
     else if (m.t === "pong") $("net").textContent = Math.max(1, Math.round(performance.now() - pinged)) + " ms";
   };
-  ws.onclose = () => { $("net").textContent = "Reconnecting\u2026"; busy = false; setTimeout(connect, Math.min(3000, 150 * 2 ** retry++)); };
+  ws.onclose = () => { $("net").textContent = ONLINE ? "Looking for the host\u2026" : "Reconnecting\u2026"; busy = false; if (!S && session) back(); setTimeout(connect, Math.min(3000, 150 * 2 ** retry++)); };
 }
 function ping() { pinged = performance.now(); if (ws.readyState === 1) ws.send('{"t":"ping"}'); }
 setInterval(() => { if (!document.hidden) ping(); }, 15000);
 let joining = false;
+/** Shown while a seat we already hold is being picked up again. */
+function back() {
+  part("card", "back", () => [h("h1", {}, "Getting your seat back"), h("p", {}, ONLINE ? `Looking for game ${session.code}. This keeps trying until the host is there.` : `Reconnecting to game ${session.code}.`),
+    h("button", {onclick: () => { ws.onclose = null; ws.close(); quit(); connect(); }}, "Give up this seat")]);
+}
+// Long games: keep the screen on, and check the line as soon as the page is seen again.
+let awake = null;
+async function stayAwake() {
+  if (document.hidden || !S || !S.g || S.g.turn === "over") return;
+  if (awake && !awake.released) return;
+  try { awake = await navigator.wakeLock.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) return; stayAwake(); if (ONLINE && ws && ws.check) ws.check(); else if (ws) ping(); });
 function quit() {
   joining = false; remember(null); S = null; me = 0; sel = null; busy = false;
   history.replaceState(null, "", location.pathname); document.title = "Scotland Yard";
@@ -982,7 +1141,7 @@ addEventListener("keydown", e => { if (e.key === "Escape") $("pick").hidden = tr
 // ---- drawing -------------------------------------------------------------------
 function render() {
   const g = S && S.g;
-  $("panel").hidden = !g; $("veil").hidden = !!g; $("pick").hidden = true;
+  $("veil").classList.remove("shut"); $("panel").hidden = !g; $("veil").hidden = !!g; $("pick").hidden = true;
   if (!g) {
     lastTurn = ""; sel = null; black = dbl = false;
     Map2D.show({pieces: [], targets: []});
@@ -1079,9 +1238,9 @@ function home() {
     const code = h("input", {type: "text", maxLength: CODE, value: location.hash.slice(1, CODE + 1).toUpperCase(), placeholder: "ABCDEF".slice(0, CODE), autocapitalize: "characters", autocomplete: "off", "aria-label": "Game code"});
     const pub = h("input", {type: "checkbox", checked: true});
     const go = (t, extra) => {
-      if (t !== "watch" && !name.value.trim()) { name.focus(); return toast("Please enter your name."); }
-      store.set("name", name.value.trim()); store.set("colour", colour); homeNote = ""; joining = true;
-      send({t, name: name.value, colour, ...extra});
+      if (!ONLINE && t !== "watch" && !name.value.trim()) { name.focus(); return toast("Please enter your name."); }
+      if (!ONLINE) store.set("name", name.value.trim()); store.set("colour", colour); homeNote = ""; joining = true;
+      send({t, ...(ONLINE ? {pass: Private.pass} : {name: name.value}), colour, ...extra});
     };
     const join = t => code.value.trim().length === CODE ? go(t, {code: code.value.trim()}) : (code.focus(), toast(`Enter the ${CODE === 6 ? "six" : "four"}-letter code.`));
     code.onkeydown = e => { if (e.key === "Enter") join("join"); };
@@ -1098,7 +1257,7 @@ function home() {
     const create = h("button", {className: invited ? "" : "go", onclick: () => go("create", {public: pub.checked})}, "Create a game");
     return [
       h("div", {}, h("h1", {}, "Scotland Yard"), h("p", {}, homeNote || "One player vanishes into London. Everyone else hunts them down.")),
-      h("label", {}, "Your name", name),
+      ONLINE ? h("div", {className: "row"}, h("p", {className: "grow"}, "You are ", h("strong", {}, Private.name)), h("button", {onclick: () => { Private.lock(); remember(null); location.reload(); }}, "Lock")) : h("label", {}, "Your name", name),
       swatches(colour, [], (c, b) => { colour = c; for (const o of b.parentNode.children) o.setAttribute("aria-pressed", o === b); }),
       h("div", {className: "row"}, code, h("button", {className: invited ? "go" : "", onclick: () => join("join")}, "Join"), h("button", {onclick: () => join("watch")}, "Watch")),
       h("div", {className: "row"}, create, !ONLINE && h("label", {className: "check"}, pub, "List it for others")),
@@ -1137,7 +1296,26 @@ async function copy(text) {
   toast("Invite link copied");
 }
 
-render(); connect();
+/** The online version opens for nobody without a callsign and an entry key. */
+function gate() {
+  const who = h("input", {type: "text", autocomplete: "off", spellcheck: false, autocapitalize: "characters"});
+  const key = h("input", {type: "password", autocomplete: "off"});
+  const keep = h("input", {type: "checkbox"}), enter = h("button", {className: "go"}, "Enter");
+  const form = h("form", {}, h("label", {}, "Callsign", who), h("label", {}, "Entry key", key),
+    h("label", {className: "check"}, keep, "Stay unlocked on this device"), enter);
+  form.onsubmit = async e => {
+    e.preventDefault(); enter.disabled = true; enter.textContent = "Checking\u2026";
+    const ok = await Private.unlock(who.value, key.value, keep.checked).catch(() => false);
+    if (ok) { render(); return connect(); }
+    enter.disabled = false; enter.textContent = "Enter"; key.value = ""; key.focus();
+    toast("That callsign and key do not match.");
+  };
+  $("veil").classList.add("shut");
+  $("card").replaceChildren(h("h1", {}, "Private game"), form);
+}
+if (!ONLINE) { render(); connect(); }
+else if (!window.isSecureContext) $("card").replaceChildren(h("p", {}, "This page only works over https."));
+else Private.restore().then(ok => { if (ok) { render(); connect(); } else gate(); });
 </script>
 </body>
 </html>

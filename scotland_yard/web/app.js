@@ -41,12 +41,13 @@ function connect() {
     retry = 0; $("net").textContent = "Connected"; ping();
     const code = location.hash.slice(1).toUpperCase();
     let old = null; try { old = JSON.parse(store.get("seat")); } catch {}
+    if (session && !S) back();
     if (session) send(session.token ? {t: "resume", ...session} : {t: "watch", code: session.code});
     else if (old && (!code || old.code === code)) send({t: "resume", soft: 1, ...old});
   };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.t === "s") { S = m; busy = false; render(); }
+    if (m.t === "s") { S = m; busy = false; render(); stayAwake(); }
     else if (m.t === "you") {
       me = m.id; remember({code: m.code, token: m.token}); history.replaceState(null, "", "#" + m.code);
     }
@@ -59,11 +60,24 @@ function connect() {
     else if (m.t === "bye") { ws.onclose = null; ws.close(); S = null; $("panel").hidden = true; $("veil").hidden = false; part("card", "bye", () => [h("h1", {}, "Opened in another tab"), h("p", {}, "This game carries on there."), h("button", {className: "go", onclick: () => location.reload()}, "Play here instead")]); }
     else if (m.t === "pong") $("net").textContent = Math.max(1, Math.round(performance.now() - pinged)) + " ms";
   };
-  ws.onclose = () => { $("net").textContent = "Reconnecting\u2026"; busy = false; setTimeout(connect, Math.min(3000, 150 * 2 ** retry++)); };
+  ws.onclose = () => { $("net").textContent = ONLINE ? "Looking for the host\u2026" : "Reconnecting\u2026"; busy = false; if (!S && session) back(); setTimeout(connect, Math.min(3000, 150 * 2 ** retry++)); };
 }
 function ping() { pinged = performance.now(); if (ws.readyState === 1) ws.send('{"t":"ping"}'); }
 setInterval(() => { if (!document.hidden) ping(); }, 15000);
 let joining = false;
+/** Shown while a seat we already hold is being picked up again. */
+function back() {
+  part("card", "back", () => [h("h1", {}, "Getting your seat back"), h("p", {}, ONLINE ? `Looking for game ${session.code}. This keeps trying until the host is there.` : `Reconnecting to game ${session.code}.`),
+    h("button", {onclick: () => { ws.onclose = null; ws.close(); quit(); connect(); }}, "Give up this seat")]);
+}
+// Long games: keep the screen on, and check the line as soon as the page is seen again.
+let awake = null;
+async function stayAwake() {
+  if (document.hidden || !S || !S.g || S.g.turn === "over") return;
+  if (awake && !awake.released) return;
+  try { awake = await navigator.wakeLock.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) return; stayAwake(); if (ONLINE && ws && ws.check) ws.check(); else if (ws) ping(); });
 function quit() {
   joining = false; remember(null); S = null; me = 0; sel = null; busy = false;
   history.replaceState(null, "", location.pathname); document.title = "Scotland Yard";
@@ -137,7 +151,7 @@ addEventListener("keydown", e => { if (e.key === "Escape") $("pick").hidden = tr
 // ---- drawing -------------------------------------------------------------------
 function render() {
   const g = S && S.g;
-  $("panel").hidden = !g; $("veil").hidden = !!g; $("pick").hidden = true;
+  $("veil").classList.remove("shut"); $("panel").hidden = !g; $("veil").hidden = !!g; $("pick").hidden = true;
   if (!g) {
     lastTurn = ""; sel = null; black = dbl = false;
     Map2D.show({pieces: [], targets: []});
@@ -234,9 +248,9 @@ function home() {
     const code = h("input", {type: "text", maxLength: CODE, value: location.hash.slice(1, CODE + 1).toUpperCase(), placeholder: "ABCDEF".slice(0, CODE), autocapitalize: "characters", autocomplete: "off", "aria-label": "Game code"});
     const pub = h("input", {type: "checkbox", checked: true});
     const go = (t, extra) => {
-      if (t !== "watch" && !name.value.trim()) { name.focus(); return toast("Please enter your name."); }
-      store.set("name", name.value.trim()); store.set("colour", colour); homeNote = ""; joining = true;
-      send({t, name: name.value, colour, ...extra});
+      if (!ONLINE && t !== "watch" && !name.value.trim()) { name.focus(); return toast("Please enter your name."); }
+      if (!ONLINE) store.set("name", name.value.trim()); store.set("colour", colour); homeNote = ""; joining = true;
+      send({t, ...(ONLINE ? {pass: Private.pass} : {name: name.value}), colour, ...extra});
     };
     const join = t => code.value.trim().length === CODE ? go(t, {code: code.value.trim()}) : (code.focus(), toast(`Enter the ${CODE === 6 ? "six" : "four"}-letter code.`));
     code.onkeydown = e => { if (e.key === "Enter") join("join"); };
@@ -253,7 +267,7 @@ function home() {
     const create = h("button", {className: invited ? "" : "go", onclick: () => go("create", {public: pub.checked})}, "Create a game");
     return [
       h("div", {}, h("h1", {}, "Scotland Yard"), h("p", {}, homeNote || "One player vanishes into London. Everyone else hunts them down.")),
-      h("label", {}, "Your name", name),
+      ONLINE ? h("div", {className: "row"}, h("p", {className: "grow"}, "You are ", h("strong", {}, Private.name)), h("button", {onclick: () => { Private.lock(); remember(null); location.reload(); }}, "Lock")) : h("label", {}, "Your name", name),
       swatches(colour, [], (c, b) => { colour = c; for (const o of b.parentNode.children) o.setAttribute("aria-pressed", o === b); }),
       h("div", {className: "row"}, code, h("button", {className: invited ? "go" : "", onclick: () => join("join")}, "Join"), h("button", {onclick: () => join("watch")}, "Watch")),
       h("div", {className: "row"}, create, !ONLINE && h("label", {className: "check"}, pub, "List it for others")),
@@ -292,4 +306,23 @@ async function copy(text) {
   toast("Invite link copied");
 }
 
-render(); connect();
+/** The online version opens for nobody without a callsign and an entry key. */
+function gate() {
+  const who = h("input", {type: "text", autocomplete: "off", spellcheck: false, autocapitalize: "characters"});
+  const key = h("input", {type: "password", autocomplete: "off"});
+  const keep = h("input", {type: "checkbox"}), enter = h("button", {className: "go"}, "Enter");
+  const form = h("form", {}, h("label", {}, "Callsign", who), h("label", {}, "Entry key", key),
+    h("label", {className: "check"}, keep, "Stay unlocked on this device"), enter);
+  form.onsubmit = async e => {
+    e.preventDefault(); enter.disabled = true; enter.textContent = "Checking\u2026";
+    const ok = await Private.unlock(who.value, key.value, keep.checked).catch(() => false);
+    if (ok) { render(); return connect(); }
+    enter.disabled = false; enter.textContent = "Enter"; key.value = ""; key.focus();
+    toast("That callsign and key do not match.");
+  };
+  $("veil").classList.add("shut");
+  $("card").replaceChildren(h("h1", {}, "Private game"), form);
+}
+if (!ONLINE) { render(); connect(); }
+else if (!window.isSecureContext) $("card").replaceChildren(h("p", {}, "This page only works over https."));
+else Private.restore().then(ok => { if (ok) { render(); connect(); } else gate(); });

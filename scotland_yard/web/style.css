@@ -56,6 +56,7 @@ h2{font-size:14px;font-weight:600;color:var(--dim);margin-bottom:8px}
 #foot{margin-top:auto;border:0!important;display:flex;justify-content:space-between;align-items:center;color:var(--dim);font-size:13px;padding-block:6px!important}
 #veil{position:fixed;inset:0;background:#0d171cd9;display:grid;place-items:center;overflow:auto;padding:16px}
 #card{width:min(440px,100%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;display:grid;gap:18px}
+#veil.shut{background:var(--bg)}#card form{display:grid;gap:18px}#card input[type=password]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:16px;width:100%}#card strong{color:var(--ink)}
 #card h1{font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-.01em}
 #card p{color:var(--dim)}
 #card label{display:grid;gap:6px;color:var(--dim);font-size:14px}

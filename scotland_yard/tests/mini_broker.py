@@ -1,15 +1,18 @@
 """A tiny MQTT-over-WebSocket broker, only for testing the online version without
 the public relays:  python tests/mini_broker.py 8090
-then open the page with  ?relay=ws://127.0.0.1:8090/mqtt"""
+then open the page with  ?relay=ws://127.0.0.1:8090/mqtt
+A second number loses that share of all messages:  python tests/mini_broker.py 8090 0.1"""
 from gevent import monkey
 
 monkey.patch_all()
+import random
 import sys
 
 from flask import Flask
 from flask_sock import Sock
 from gevent.pywsgi import WSGIServer
 
+LOSS = float(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] != "-v" else 0
 app = Flask(__name__)
 app.config["SOCK_SERVER_OPTIONS"] = {"subprotocols": ["mqtt"], "cors_allowed_origins": "*"}
 subs = {}
@@ -39,6 +42,8 @@ def mqtt(ws):
                 if "-v" in sys.argv:
                     print(bytes(body[2:]).decode(), flush=True)
                 for other in list(subs.get(topic, ())):
+                    if random.random() < LOSS:
+                        continue
                     try:
                         other.send(bytes(p))
                     except Exception:

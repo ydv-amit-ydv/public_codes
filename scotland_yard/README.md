@@ -38,25 +38,34 @@ If somebody loses their connection the page reconnects and gives them their seat
 Meanwhile the other detectives can move that player's piece. Games live in memory, so
 stopping the server ends them.
 
-## Online version, no server needed
+## Private online version, no server needed
 
-`online/index.html` is the whole game in one file. Put it on any static host. On GitHub
-Pages (repository Settings, Pages, deploy from branch `main`, folder `/ (root)`) it is at
-<https://ydv-amit-ydv.github.io/public_codes/scotland_yard/online/>.
+`online/index.html` is the whole game in one file for any static https host. It opens only
+with a secret callsign and its entry key.
 
-- The player who creates the game runs it in their own tab, so that tab has to stay open.
-  Others join with a six-letter code or the invite link.
-- Messages travel through free public MQTT relays, the same way as in
-  [Bumblebloom and The Last Garden](https://github.com/ydv-amit-ydv/games). If they are
-  busy, use your own with `?relay=wss://your-broker/mqtt`.
-- Mr. X's station stays in Mr. X's browser and is not sent to anyone, not even the
-  host's tab, until it surfaces. At the end the route is revealed and checked against the log.
-- Anybody who reloads gets their seat back. After the host reloads, the others are back
-  in about 5 seconds.
-- Moves take as long as the trip through the relay, so the Flask server is the faster way
-  to play on one network.
+- One callsign per player, six in all. Callsigns replace names, and each can sit at the
+  table once.
+- The page is public but contains no callsign and no key, only six sealed slots
+  (AES-GCM, opened with PBKDF2 from a random 100-bit key).
+- Messages travel through free public MQTT relays, as in
+  [Bumblebloom and The Last Garden](https://github.com/ydv-amit-ydv/games). They are
+  encrypted, so the relays and anybody listening see only noise.
+- Mr. X's station stays in Mr. X's browser, hidden even from the host's tab, until it
+  surfaces. At the end the route is revealed and checked against the log.
 
-After changing anything in `web/`, refresh it with `python page.py`.
+New keys, for example when one got out, or for fewer players:
+
+```bash
+pip install cryptography
+python make_keys.py --players 6     # prints the keys once; do not commit them
+python page.py                      # then publish online/index.html
+```
+
+**Long games.** The player who creates the game runs it in their own tab. It is saved in that
+browser after every move, so a reload, a crash or a closed tab only pauses the game until
+the page is opened again. Players keep trying to get back for as long as it takes, lost
+messages are asked for again, and the screen is kept on during play. Mr. X has to stay on
+one device, because only that browser knows the route.
 
 ## Speed
 
@@ -83,7 +92,8 @@ each other's tables.
 - `rooms.py`: lobby, seats, and who gets sent what
 - `server.py`: Flask and the WebSocket
 - `board.py`, `data/`: the 199 stations and their links
-- `web/`: the page (`relay.js`, `table.js`, `online.js` are for the online version only)
+- `web/`: the page (`private.js`, `relay.js`, `table.js`, `online.js` are for the online version only)
+- `make_keys.py`, `private_vault.json`: callsigns and keys, sealed
 - `page.py`: folds `web/` into one file; writes `online/index.html`
 - `tests/`: `python -m pytest tests` (needs pytest) and the speed check
 
