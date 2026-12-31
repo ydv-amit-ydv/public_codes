@@ -1,5 +1,7 @@
 import json
 import random
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -134,3 +136,17 @@ def test_stranded_detectives_lose():
     g.wallets = [[0, 0, 0] for _ in range(4)]
     g.x_move(112, "t")
     assert g.winner == "x"
+
+
+def test_online_version_matches_sources(tmp_path):
+    """online/index.html is generated: run `python page.py` after changing web/."""
+    from page import ONLINE, build_page
+    assert ONLINE.read_text("utf-8") == build_page(online=True)
+    assert "OnlineSocket {" not in build_page()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_online_rules(tmp_path):
+    f = tmp_path / "board.json"
+    f.write_text(json.dumps(client_board()))
+    subprocess.run(["node", str(Path(__file__).parent / "table.test.js"), str(f)], check=True)

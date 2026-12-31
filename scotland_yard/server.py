@@ -12,36 +12,23 @@ import argparse
 import gzip
 import hashlib
 import json
-import re
 import socket
 import threading
 import webbrowser
-from pathlib import Path
 
 from flask import Flask, Response, jsonify, request
 from flask_sock import Sock
 from gevent.pywsgi import WSGIHandler, WSGIServer
 
-from board import client_board
+from page import build_page
 from rooms import Client, Rooms
-
-WEB = Path(__file__).parent / "web"
-
-
-def build_page():
-    """Fold styles, scripts and the board into one file: one request, no waiting."""
-    html = (WEB / "index.html").read_text("utf-8")
-    board = json.dumps(client_board(), separators=(",", ":"))
-    html = html.replace("/*BOARD*/", f"const BOARD={board};")
-    return re.sub(r"/\*INCLUDE (\S+)\*/", lambda m: (WEB / m[1]).read_text("utf-8"), html).encode()
-
 
 app = Flask(__name__, static_folder=None)
 app.config["SOCK_SERVER_OPTIONS"] = {"ping_interval": 20, "max_message_size": 1024}
 sock = Sock(app)
 rooms = Rooms()
 
-PAGE = build_page()
+PAGE = build_page().encode()
 PAGE_GZ = gzip.compress(PAGE, 9)
 ETAG = '"' + hashlib.sha256(PAGE).hexdigest()[:16] + '"'
 

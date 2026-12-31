@@ -38,6 +38,26 @@ If somebody loses their connection the page reconnects and gives them their seat
 Meanwhile the other detectives can move that player's piece. Games live in memory, so
 stopping the server ends them.
 
+## Online version, no server needed
+
+`online/index.html` is the whole game in one file. Put it on any static host. On GitHub
+Pages (repository Settings, Pages, deploy from branch `main`, folder `/ (root)`) it is at
+<https://ydv-amit-ydv.github.io/public_codes/scotland_yard/online/>.
+
+- The player who creates the game runs it in their own tab, so that tab has to stay open.
+  Others join with a six-letter code or the invite link.
+- Messages travel through free public MQTT relays, the same way as in
+  [Bumblebloom and The Last Garden](https://github.com/ydv-amit-ydv/games). If they are
+  busy, use your own with `?relay=wss://your-broker/mqtt`.
+- Mr. X's station stays in Mr. X's browser and is not sent to anyone, not even the
+  host's tab, until it surfaces. At the end the route is revealed and checked against the log.
+- Anybody who reloads gets their seat back. After the host reloads, the others are back
+  in about 5 seconds.
+- Moves take as long as the trip through the relay, so the Flask server is the faster way
+  to play on one network.
+
+After changing anything in `web/`, refresh it with `python page.py`.
+
 ## Speed
 
 Measured on a 4-core Linux machine, server and players on the same machine:
@@ -63,7 +83,8 @@ each other's tables.
 - `rooms.py`: lobby, seats, and who gets sent what
 - `server.py`: Flask and the WebSocket
 - `board.py`, `data/`: the 199 stations and their links
-- `web/`: the page
+- `web/`: the page (`relay.js`, `table.js`, `online.js` are for the online version only)
+- `page.py`: folds `web/` into one file; writes `online/index.html`
 - `tests/`: `python -m pytest tests` (needs pytest) and the speed check
 
 Station positions and links come from

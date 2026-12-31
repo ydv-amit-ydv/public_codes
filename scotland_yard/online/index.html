@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0d171c">
+<title>Scotland Yard</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f2b93b'/%3E%3Cpath d='M10 9l12 14M22 9L10 23' stroke='%230d171c' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>:root{--bg:#0d171c;--panel:#122027;--raise:#1a2c35;--line:#28404b;--ink:#e8eff0;--dim:#93a9b1;--t:#f2b93b;--b:#2cc3a7;--u:#ff5d73;--x:#05090b;--go:#f2b93b}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font:15px/1.4 "Avenir Next","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+body{display:flex}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--raise);border-radius:8px;padding:9px 14px;min-height:42px;touch-action:manipulation}
+button:hover:not(:disabled){border-color:var(--dim)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.go{background:var(--go);border-color:var(--go);color:#1b1503;font-weight:650}
+.quiet{background:none;border-color:transparent;color:var(--dim);padding-inline:0}
+h1,h2,p{margin:0}
+#map{position:relative;flex:1;min-width:0;overflow:hidden;touch-action:none;cursor:grab}
+#map.drag{cursor:grabbing}#map.hit{cursor:pointer}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#zoom{position:absolute;right:12px;top:12px;display:grid;gap:6px}
+#zoom button{width:44px;padding:0;background:var(--panel)}
+#legend{position:absolute;left:14px;bottom:12px;display:flex;gap:14px;font-size:13px;color:var(--dim);pointer-events:none;background:#0d171cd0;padding:3px 8px;border-radius:6px}
+.k::before{content:"";display:inline-block;width:18px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--c)}
+.t{--c:var(--t)}.b{--c:var(--b)}.u{--c:var(--u)}.w{--c:#b9c9d0}.x{--c:#f4f7f7}
+#pick{position:absolute;display:flex;gap:6px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:10px;transform:translate(-50%,-130%);box-shadow:0 8px 24px #0008;cursor:default}
+#panel{width:348px;flex:none;background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;display:flex;flex-direction:column}
+#panel>*{padding:14px 18px;border-bottom:1px solid var(--line)}
+#panel section:empty{display:none}
+#status{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:baseline}
+#status h1{font-size:21px;line-height:1.2;font-weight:650;text-wrap:balance}
+#status .rd{font-size:21px;font-weight:650}#status .rd small,#status p{color:var(--dim);font-size:14px;font-weight:400}
+#status p{grid-column:1/-1}
+h2{font-size:14px;font-weight:600;color:var(--dim);margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-height:36px;padding:4px 10px;border-radius:7px;display:inline-flex;align-items:center;gap:7px}
+.chip i{width:9px;height:9px;border-radius:50%;background:var(--c)}
+.tog{flex:1;text-align:left;line-height:1.2}.tog small{display:block;color:var(--dim)}
+.tog[aria-pressed=true]{background:#f4f7f7;border-color:#f4f7f7;color:#0d171c}.tog[aria-pressed=true] small{color:#40545c}
+#act .chips+.chips{margin-top:10px}#act h2:not(:first-child){margin-top:12px}
+.pieces .chip[aria-pressed=true]{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c)}
+#log ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+#log li{height:46px;padding-top:12px;border-radius:6px;background:#0f1a20;position:relative;display:grid;place-items:center;font-weight:650;font-size:15px;color:var(--ink)}
+#log li b{position:absolute;left:5px;top:2px;font-size:11px;font-weight:500;color:var(--dim)}
+#log li.s{box-shadow:inset 0 0 0 1.5px #6f8791}
+#log li[class*=k-]{border-bottom:5px solid var(--c)}
+#log li.k-x{background:#f4f7f7;color:#0d171c}#log li.k-x b{color:#4a5d64}
+#log li.h span{opacity:.55;font-weight:450}
+#log li em{position:absolute;right:5px;top:2px;font-style:normal;color:var(--dim);font-size:11px}
+.who{display:flex;align-items:center;gap:10px;padding:7px 0}
+.who .dot,.sw{width:14px;height:14px;border-radius:50%;background:var(--c);flex:none}
+.who .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who small{color:var(--dim)}
+.who.off .n{opacity:.5}
+.who.done .n::after{content:" \2713";color:var(--b)}
+.tix{display:flex;gap:4px}
+.tix span{min-width:28px;text-align:center;border-radius:5px;padding:1px 5px;font-weight:650;font-size:13px;background:var(--c);color:#0d171c}
+.tix .two{background:none;box-shadow:inset 0 0 0 1px var(--dim);color:var(--ink);font-weight:500}
+.tix .zero{opacity:.3}
+#foot{margin-top:auto;border:0!important;display:flex;justify-content:space-between;align-items:center;color:var(--dim);font-size:13px;padding-block:6px!important}
+#veil{position:fixed;inset:0;background:#0d171cd9;display:grid;place-items:center;overflow:auto;padding:16px}
+#card{width:min(440px,100%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;display:grid;gap:18px}
+#card h1{font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-.01em}
+#card p{color:var(--dim)}
+#card label{display:grid;gap:6px;color:var(--dim);font-size:14px}
+#card input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;color:var(--ink);font-size:16px;width:100%;min-width:0}
+.row{display:flex;gap:10px;align-items:center}.row>.go,.row>.grow{flex:1}
+#card .check{display:flex;align-items:center;gap:8px}#card .check input{width:18px;height:18px;accent-color:var(--go)}
+.sws{display:flex;gap:8px}
+.sws button{width:42px;padding:0;border-radius:50%;background:var(--c);border:3px solid var(--panel)}
+.sws button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
+.sws button:disabled{opacity:.15}
+.code{font-size:44px;font-weight:700;letter-spacing:.16em;line-height:1}
+.seat{border-top:1px solid var(--line);min-height:52px}.seat:last-child{border-bottom:1px solid var(--line)}
+.seat button{min-height:34px;padding:4px 10px;font-size:13px}
+.seat .isx{background:#f4f7f7;color:#0d171c;border-color:#f4f7f7}
+#toast{position:fixed;left:50%;top:16px;transform:translate(-50%,-80px);background:#f4f7f7;color:#0d171c;border-radius:9px;padding:10px 16px;font-weight:600;transition:transform .16s;max-width:90vw;visibility:hidden}
+#toast.on{transform:translate(-50%,0);visibility:visible}
+@media(max-width:760px){
+ body{flex-direction:column}
+ #panel{width:100%;height:46%;border-left:0;border-top:1px solid var(--line)}
+ #panel>*{padding:10px 14px}
+ #log ol{grid-template-columns:repeat(8,1fr)}#log li{height:44px}
+ #legend{gap:10px;font-size:12px;left:10px;bottom:8px}
+}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<main id="map" aria-label="Map of London with 199 stations">
+  <canvas id="base"></canvas><canvas id="over"></canvas>
+  <div id="zoom">
+    <button id="zin" aria-label="Zoom in">+</button>
+    <button id="zout" aria-label="Zoom out">&minus;</button>
+    <button id="zfit" aria-label="Show the whole map">Fit</button>
+  </div>
+  <div id="legend" aria-hidden="true"><span class="k t">Taxi</span><span class="k b">Bus</span><span class="k u">Underground</span><span class="k w">Ferry</span></div>
+  <div id="pick" hidden></div>
+</main>
+<aside id="panel" hidden>
+  <header id="status" aria-live="polite"></header>
+  <section id="act"></section>
+  <section id="log"></section>
+  <section id="team"></section>
+  <footer id="foot"><button id="leave" class="quiet">Leave game</button><span id="net"></span></footer>
+</aside>
+<div id="veil"><div id="card"></div></div>
+<div id="toast" role="alert"></div>
+<script>const BOARD={"pos":[0,[190,40],[487,20],[675,25],[790,15],[1253,30],[1396,29],[1541,36],[133,107],[250,115],[583,107],[670,123],[740,107],[875,100],[1008,77],[1150,63],[1282,111],[1530,155],[65,163],[173,176],[314,145],[452,202],[675,225],[784,165],[955,170],[1029,191],[1140,108],[1160,175],[1211,148],[1400,187],[1580,176],[110,215],[264,254],[390,235],[590,256],[712,288],[760,294],[838,223],[994,234],[1065,218],[1188,268],[1240,250],[1536,251],[37,277],[198,310],[307,332],[409,299],[489,282],[617,338],[797,341],[875,288],[1030,300],[1111,278],[1202,330],[1262,313],[1402,310],[1586,326],[87,339],[243,358],[275,395],[335,384],[437,400],[493,381],[627,451],[708,436],[793,416],[848,403],[934,390],[1046,365],[1146,359],[1272,381],[1383,380],[1499,389],[85,403],[141,468],[217,446],[316,441],[382,491],[460,481],[518,468],[653,496],[763,514],[803,486],[915,470],[987,434],[1051,412],[1163,454],[1279,482],[1331,496],[1374,458],[1456,458],[1569,458],[44,520],[51,568],[151,547],[197,539],[432,574],[483,555],[549,533],[613,542],[725,574],[840,530],[978,473],[1069,463],[1163,509],[1421,529],[1520,548],[1591,548],[1393,642],[509,654],[584,579],[632,638],[662,617],[771,617],[852,592],[972,553],[1165,623],[1294,670],[1166,699],[1558,727],[42,773],[96,774],[177,770],[374,765],[492,742],[695,670],[910,636],[1055,671],[1243,894],[1283,714],[668,747],[724,707],[851,699],[995,766],[1097,731],[1334,754],[1522,829],[309,834],[528,787],[657,794],[849,779],[1033,791],[1165,814],[1284,801],[55,912],[115,907],[194,902],[252,886],[331,874],[399,866],[478,841],[515,879],[569,837],[600,884],[733,853],[779,909],[873,909],[949,917],[1077,865],[1083,1041],[1339,913],[1445,901],[1593,899],[183,944],[264,944],[417,972],[576,934],[700,960],[746,990],[873,974],[937,983],[1416,1160],[1200,976],[1367,1027],[1507,990],[1584,1043],[33,1028],[101,1009],[218,999],[358,1016],[446,1032],[533,1010],[580,1023],[666,983],[807,1041],[911,1108],[1013,1088],[1162,1053],[1307,1057],[101,1123],[176,1162],[267,1086],[289,1186],[509,1093],[534,1128],[600,1125],[700,1068],[713,1134],[1073,1191],[1322,1186]],"t":[[1,8],[1,9],[2,10],[2,20],[3,4],[3,11],[3,12],[4,13],[5,15],[5,16],[6,7],[6,29],[7,17],[8,18],[8,19],[9,19],[9,20],[10,11],[10,21],[10,34],[11,22],[12,23],[13,14],[13,23],[13,24],[14,15],[14,25],[15,16],[15,26],[15,28],[16,28],[16,29],[17,29],[17,30],[18,31],[18,43],[19,32],[20,33],[21,33],[22,23],[22,34],[22,35],[23,37],[24,37],[24,38],[25,38],[25,39],[26,27],[26,39],[27,28],[27,40],[28,41],[29,41],[29,42],[30,42],[31,43],[31,44],[32,33],[32,44],[32,45],[33,46],[34,47],[34,48],[35,36],[35,48],[35,65],[36,37],[36,49],[37,50],[38,50],[38,51],[39,51],[39,52],[40,41],[40,52],[40,53],[41,54],[42,56],[42,72],[43,57],[44,58],[45,46],[45,58],[45,59],[45,60],[46,47],[46,61],[47,62],[48,62],[48,63],[49,50],[49,66],[51,52],[51,67],[51,68],[52,69],[53,54],[53,69],[54,55],[54,70],[55,71],[56,91],[57,58],[57,73],[58,59],[58,74],[58,75],[59,75],[59,76],[60,61],[60,76],[61,62],[61,76],[61,78],[62,79],[63,64],[63,79],[63,80],[64,65],[64,81],[65,66],[65,82],[66,67],[66,82],[67,68],[67,84],[68,69],[68,85],[69,86],[70,71],[70,87],[71,72],[71,89],[72,90],[72,91],[73,74],[73,92],[74,75],[74,92],[75,94],[76,77],[77,78],[77,95],[77,96],[78,79],[78,97],[79,98],[80,99],[80,100],[81,82],[81,100],[82,101],[83,101],[83,102],[84,85],[85,103],[86,103],[86,104],[87,88],[88,89],[88,117],[89,105],[90,91],[90,105],[91,105],[91,107],[92,93],[93,94],[94,95],[95,122],[96,97],[96,109],[97,98],[97,109],[98,99],[98,110],[99,110],[99,112],[100,101],[100,112],[100,113],[101,114],[102,103],[102,115],[104,116],[105,106],[105,108],[106,107],[107,119],[108,117],[108,119],[109,110],[109,124],[110,111],[111,112],[111,124],[112,125],[113,114],[113,125],[114,115],[114,126],[114,131],[114,132],[115,126],[115,127],[116,117],[116,118],[116,127],[117,129],[118,129],[118,134],[118,142],[119,136],[120,121],[120,144],[121,122],[121,145],[122,123],[122,146],[123,124],[123,137],[123,148],[123,149],[124,130],[124,138],[125,131],[126,127],[126,140],[127,133],[127,134],[128,142],[128,143],[128,160],[128,172],[128,188],[129,135],[129,142],[129,143],[130,131],[130,139],[132,140],[133,140],[133,141],[134,141],[134,142],[135,136],[135,143],[135,161],[136,162],[137,147],[138,150],[138,152],[139,140],[139,153],[139,154],[140,154],[140,156],[141,142],[141,158],[142,143],[142,158],[143,160],[144,145],[144,177],[145,146],[146,147],[146,163],[147,164],[148,149],[148,164],[149,150],[149,165],[150,151],[151,152],[151,165],[151,166],[152,153],[153,154],[153,166],[153,167],[154,155],[155,156],[155,167],[155,168],[156,157],[156,169],[157,158],[157,170],[158,159],[159,170],[159,172],[159,186],[159,198],[160,161],[160,173],[161,174],[162,175],[163,177],[164,178],[164,179],[165,179],[165,180],[166,181],[166,183],[167,168],[167,183],[168,184],[169,184],[170,185],[171,173],[171,175],[171,199],[172,187],[173,174],[173,188],[174,175],[176,177],[176,189],[178,189],[178,191],[179,191],[180,181],[180,193],[181,182],[181,193],[182,183],[182,195],[183,196],[184,185],[184,196],[184,197],[185,186],[186,198],[187,188],[187,198],[188,199],[189,190],[190,191],[190,192],[191,192],[192,194],[193,194],[194,195],[195,197],[196,197],[198,199]],"b":[[1,9,20,33,46],[1,8,19,32,44,58],[3,11,22],[3,12,23],[7,17,30,42],[13,14],[13,23],[13,24,38,51,52],[14,15],[15,16,29],[15,28,41],[22,23],[22,34],[22,35,65],[23,67],[29,41],[29,42],[29,55],[34,47,46],[34,48,63],[41,40,52],[41,54,70,87],[42,72],[46,45,58],[46,61,78],[52,51,67],[52,69,86],[55,71,89],[58,74],[58,59,76,77],[63,64,65],[63,79],[63,80,100],[65,66,67],[65,82],[67,66,82],[67,102],[72,90,105],[72,91,107],[74,94],[77,78],[77,95,94],[77,96,109,124],[78,79],[82,81,100],[82,101,114,132,140],[86,87],[86,103,102],[86,104,116],[87,105],[89,105],[93,94],[100,112,111],[102,115,127],[105,106,107],[105,108],[107,161],[108,117,116],[108,135],[111,124],[116,127],[116,118,142],[122,123],[122,144],[123,124],[123,137,147,146,145,144],[123,149,165],[124,138,152,153],[127,133],[128,143,135],[128,142],[128,160,161],[128,172,187],[128,188,199],[133,140],[133,157],[135,161],[140,154],[140,156],[142,158,157],[144,145,146,163],[153,154],[153,166,181,180],[153,167,168,184],[154,155,156],[156,157],[156,169,184],[157,170,185],[161,160,173,188,199],[163,177,176],[163,191],[165,180],[165,179,191],[176,189,190],[180,181,182,183,167,168,184],[180,190],[184,185],[185,187],[190,191]],"u":[[1,46],[13,46],[13,67],[13,89],[46,74],[46,79],[67,79],[67,89],[67,111],[79,93],[79,111],[89,128],[89,140],[111,153],[111,163],[128,140],[128,185],[140,153],[153,163],[153,185]],"w":[[108,115],[115,157],[157,194]]};
+"use strict";
+// The map. Two canvases: streets are repainted only when the view changes,
+// pieces only when something moves. When nothing happens, nothing runs.
+const Map2D = (() => {
+  const P = BOARD.pos, N = P.length - 1;
+  const C = {t: "#f2b93b", b: "#2cc3a7", u: "#ff5d73", w: "#b9c9d0", x: "#f4f7f7"};
+  const LINKS = Array.from({length: N + 1}, () => ({t: [], b: [], u: [], w: []}));
+  const ROUTE = {};
+  for (const k of "tbuw") for (const r of BOARD[k]) {
+    const a = r[0], b = r[r.length - 1];
+    LINKS[a][k].push(b); LINKS[b][k].push(a);
+    if (k === "b") ROUTE[a + "-" + b] = r;
+  }
+  const el = document.getElementById("map");
+  const base = document.getElementById("base"), over = document.getElementById("over");
+  const cb = base.getContext("2d", {alpha: false}), co = over.getContext("2d");
+  const line = (path, pts) => { path.moveTo(...P[pts[0]]); for (let i = 1; i < pts.length; i++) path.lineTo(...P[pts[i]]); };
+  const paths = {};
+  for (const k of "tbu") { paths[k] = new Path2D(); for (const r of BOARD[k]) line(paths[k], r); }
+  const river = new Path2D("M1800 600C1640 640 1560 625 1480 612S1330 575 1230 575S1060 545 1010 640S930 850 925 930S830 1065 720 1095S560 1150 480 1165S440 1240 430 1400");
+  const rail = LINKS.map(l => l.u.length > 0), bus = LINKS.map(l => l.b.length > 0);
+  const calm = matchMedia("(prefers-reduced-motion:reduce)").matches;
+
+  let W = 0, H = 0, dpr = 1, s = 1, ox = 0, oy = 0;
+  let dirtyBase = false, dirtyOver = false, raf = 0;
+  let scene = {pieces: [], targets: [], ghost: 0, trail: null, sel: null};
+  const anim = new Map();   // piece key -> {from, to, t0}
+
+  function frame(now) {
+    raf = 0;
+    if (dirtyBase) { dirtyBase = false; paintBase(); dirtyOver = true; }
+    if (dirtyOver || anim.size) { dirtyOver = false; paintOver(now); }
+    if (anim.size) ask();
+  }
+  function ask() { if (!raf) raf = requestAnimationFrame(frame); }
+  const redraw = () => { dirtyBase = true; ask(); };
+
+  function paintBase() {
+    const c = cb;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = "#0d171c"; c.fillRect(0, 0, base.width, base.height);
+    c.setTransform(s * dpr, 0, 0, s * dpr, ox * dpr, oy * dpr);
+    c.lineJoin = c.lineCap = "round";
+    c.strokeStyle = "#17323f"; c.lineWidth = 58; c.stroke(river);
+    c.strokeStyle = "#1f6f66"; c.lineWidth = 9; c.stroke(paths.b);
+    c.strokeStyle = "#0d171c"; c.lineWidth = 4.6; c.stroke(paths.t);
+    c.strokeStyle = "#c2943a"; c.lineWidth = 2.4; c.stroke(paths.t);
+    c.strokeStyle = "#e0506580"; c.lineWidth = 4; c.setLineDash([14, 9]); c.stroke(paths.u);
+    c.strokeStyle = "#b9c9d0"; c.lineWidth = 3; c.setLineDash([2, 8]);
+    c.beginPath();
+    for (const [a, b] of BOARD.w) { c.moveTo(...P[a]); c.lineTo(...P[b]); }
+    c.stroke(); c.setLineDash([]);
+    // Stations: yellow ring = taxi, thick green ring = bus, solid red = underground.
+    const text = s * 11 > 5.5;
+    c.textAlign = "center"; c.textBaseline = "middle"; c.font = "600 11.5px system-ui,sans-serif";
+    const x0 = -ox / s - 20, x1 = (W - ox) / s + 20, y0 = -oy / s - 20, y1 = (H - oy) / s + 20;
+    for (let n = 1; n <= N; n++) {
+      const [x, y] = P[n];
+      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+      c.beginPath(); c.arc(x, y, bus[n] ? 14 : 12.5, 0, 7);
+      c.fillStyle = rail[n] ? "#d9405a" : "#14242c"; c.fill();
+      c.lineWidth = bus[n] ? 3.6 : 2; c.strokeStyle = bus[n] ? C.b : C.t; c.stroke();
+      if (text) { c.fillStyle = "#fff"; c.fillText(n, x, y + .5); }
+    }
+  }
+
+  function paintOver(now) {
+    const c = co;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, over.width, over.height);
+    c.setTransform(s * dpr, 0, 0, s * dpr, ox * dpr, oy * dpr);
+    // Rings keep a readable size on screen even when zoomed far out.
+    const z = Math.max(1, .52 / s);
+    if (scene.trail) {
+      c.lineWidth = 5 * z; c.strokeStyle = "#f4f7f7a0"; c.lineJoin = "round";
+      c.beginPath(); scene.trail.forEach((n, i) => i ? c.lineTo(...P[n]) : c.moveTo(...P[n])); c.stroke();
+    }
+    if (scene.ghost) {
+      const [x, y] = P[scene.ghost];
+      c.lineWidth = 4 * z; c.strokeStyle = "#f4f7f7"; c.setLineDash([7 * z, 5 * z]);
+      c.beginPath(); c.arc(x, y, 25 * z, 0, 7); c.stroke(); c.setLineDash([]);
+      label(c, x, y - 36 * z, "X seen here", z);
+    }
+    for (const [n, kinds] of scene.targets) {
+      const [x, y] = P[n], step = Math.PI * 2 / kinds.length;
+      c.beginPath(); c.arc(x, y, 21 * z, 0, 7); c.fillStyle = "#ffffff26"; c.fill();
+      c.lineWidth = 5 * z;
+      kinds.forEach((k, i) => { c.beginPath(); c.strokeStyle = C[k]; c.arc(x, y, 20 * z, i * step - 1.57, (i + 1) * step - 1.57); c.stroke(); });
+    }
+    for (const p of scene.pieces) {
+      let [x, y] = P[p.at];
+      const a = anim.get(p.key);
+      if (a) {
+        const f = Math.min(1, (now - a.t0) / 190), e = 1 - (1 - f) ** 3, q = P[a.from];
+        x = q[0] + (x - q[0]) * e; y = q[1] + (y - q[1]) * e;
+        if (f >= 1) anim.delete(p.key);
+      }
+      if (p.key === scene.sel) { c.beginPath(); c.arc(x, y, 24 * z, 0, 7); c.lineWidth = 3 * z; c.strokeStyle = "#fff"; c.stroke(); }
+      c.beginPath(); c.arc(x, y, 17 * z, 0, 7); c.fillStyle = "#0d171c"; c.fill();
+      c.globalAlpha = p.faded ? .5 : 1; c.fillStyle = p.colour; c.fill();
+      c.lineWidth = 3 * z; c.strokeStyle = "#0d171c"; c.stroke();
+      c.fillStyle = "#0d171c"; c.font = `750 ${(p.text.length > 2 ? 12 : 15) * z}px system-ui,sans-serif`;
+      c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(p.text, x, y + z);
+      c.globalAlpha = 1;
+    }
+  }
+  function label(c, x, y, t, z) {
+    c.font = `650 ${13 * z}px system-ui,sans-serif`; c.textAlign = "center"; c.textBaseline = "middle";
+    const w = c.measureText(t).width + 14 * z;
+    c.fillStyle = "#f4f7f7"; c.fillRect(x - w / 2, y - 10 * z, w, 20 * z);
+    c.fillStyle = "#0d171c"; c.fillText(t, x, y + z);
+  }
+
+  // ---- view ----
+  const side = () => W > 760 ? 64 : 0;      // room for the zoom buttons
+  const fitScale = () => Math.min((W - side()) / 1650, H / 1240);
+  function clamp() {
+    s = Math.min(3, Math.max(fitScale() * .9, s));
+    ox = Math.min(W * .6, Math.max(W * .4 - 1630 * s, ox));
+    oy = Math.min(H * .6, Math.max(H * .4 - 1210 * s, oy));
+  }
+  function fit() { s = fitScale(); ox = (W - side() - 1630 * s) / 2; oy = (H - 1206 * s) / 2; redraw(); }
+  function zoom(f, x = W / 2, y = H / 2) {
+    const k = Math.min(3, Math.max(fitScale() * .9, s * f)) / s;
+    ox = x - (x - ox) * k; oy = y - (y - oy) * k; s *= k; clamp(); redraw();
+  }
+  /** On small screens bring a station into view at a readable size. */
+  function focus(n) {
+    if (W > 760 || !n) return;
+    s = Math.max(s, .8); ox = W / 2 - P[n][0] * s; oy = H / 2 - P[n][1] * s; clamp(); redraw();
+  }
+  let fitted = true;
+  new ResizeObserver(() => {
+    W = el.clientWidth; H = el.clientHeight; dpr = Math.min(2, devicePixelRatio || 1);
+    if (!W || !H) return;
+    for (const c of [base, over]) { c.width = W * dpr; c.height = H * dpr; }
+    if (fitted) fit(); else { clamp(); redraw(); }
+  }).observe(el);
+
+  // ---- pointer ----
+  const api = {onTap() {}, onMove() {}};
+  const down = new Map();
+  let travel = 0, gap = 0;
+  const at = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  /** The station under a point, among those that matter right now. */
+  function hit(x, y, wanted, reach = 26) {
+    let best = 0, d = reach;
+    for (const n of wanted) {
+      const q = Math.hypot(P[n][0] * s + ox - x, P[n][1] * s + oy - y);
+      if (q < d) { d = q; best = n; }
+    }
+    return best;
+  }
+  const canvasEvent = e => e.target === over || e.target === base;
+  el.addEventListener("pointerdown", e => {
+    if (!canvasEvent(e)) return;
+    over.setPointerCapture(e.pointerId); down.set(e.pointerId, at(e)); if (down.size === 1) travel = 0; else travel = 99;
+    if (down.size === 2) { const [a, b] = [...down.values()]; gap = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+  });
+  el.addEventListener("pointermove", e => {
+    const p = at(e), q = down.get(e.pointerId);
+    if (!q) { if (canvasEvent(e)) el.classList.toggle("hit", !!api.onMove(...p)); return; }
+    down.set(e.pointerId, p);
+    if (down.size === 1) {
+      travel += Math.hypot(p[0] - q[0], p[1] - q[1]);
+      if (travel < 6) return;
+      el.classList.add("drag"); fitted = false; ox += p[0] - q[0]; oy += p[1] - q[1]; clamp(); redraw();
+    } else if (down.size === 2) {
+      const [a, b] = [...down.values()], g = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      fitted = false; if (gap > 0) zoom(g / gap, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); gap = g;
+    }
+  });
+  const up = e => {
+    if (!down.delete(e.pointerId)) return;
+    el.classList.remove("drag");
+    if (e.type === "pointerup" && !down.size && travel < 6) api.onTap(...at(e));
+  };
+  el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  el.addEventListener("wheel", e => { e.preventDefault(); fitted = false; zoom(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0016)), ...at(e)); }, {passive: false});
+  document.getElementById("zin").onclick = () => { fitted = false; zoom(1.4); };
+  document.getElementById("zout").onclick = () => { fitted = false; zoom(1 / 1.4); };
+  document.getElementById("zfit").onclick = () => { fitted = true; fit(); };
+
+  return Object.assign(api, {
+    LINKS, hit, fit, focus,
+    screen: n => [P[n][0] * s + ox, P[n][1] * s + oy],
+    show(next) {
+      const old = {};
+      for (const p of scene.pieces) old[p.key] = p.at;
+      if (!calm) for (const p of next.pieces)
+        if (old[p.key] && old[p.key] !== p.at) anim.set(p.key, {from: old[p.key], t0: performance.now()});
+      scene = next; dirtyOver = true; ask();
+    },
+  });
+})();
+
+/* Relay: game messages through a public MQTT broker, over an ordinary secure
+ * WebSocket - the same kind of connection any web page makes. Unlike a direct
+ * browser-to-browser link (WebRTC) it opens no network ports, so the browser
+ * and the computer's firewall never ask "allow ... on public / private
+ * networks?", and it works on networks that block direct links.
+ *
+ * From Bumblebloom and The Last Garden (github.com/ydv-amit-ydv/games). One change
+ * here: a player the host does not know, after a reload, is told to reconnect.
+ *
+ *   host:  Relay.host({ prefix, code: () => code, connect: send => seat, thin, onState })
+ *          seat = { message(obj), close() }  (the game's own seat for one player)
+ *   guest: Relay.guest({ prefix, code, first, deliver, closed, claim, onNoRelay, onWait })
+ *          -> { send(obj), close() }
+ *
+ * Topics: <prefix>/<CODE>/h        players -> host   {g, m} {g, q} {g, p} {g, x}
+ *         <prefix>/<CODE>/g/<id>   host -> one player
+ *         <prefix>/<CODE>/all      host -> every player on that broker at once
+ * Anyone who knows the code can join the game anyway; nothing private is sent.
+ */
+'use strict';
+
+const Relay = (() => {
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  // free public brokers with WebSocket over TLS; ?relay=wss://...,wss://... to use others, ?relay=off for none
+  const DEFAULT = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt", "wss://test.mosquitto.org:8081/mqtt"];
+  const URLS = (() => {
+    try {
+      const q = new URLSearchParams(location.search).get("relay");
+      if (q) localStorage.setItem("game-relay", q === "default" ? "" : q);
+      const v = localStorage.getItem("game-relay") || "";
+      return v === "off" ? [] : v ? v.split(",") : DEFAULT;
+    } catch (e) { return DEFAULT; }
+  })();
+  const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 10);
+
+  // ---------------------------------------------------------------- MQTT 3.1.1, the small part we need
+  function varint(n) { const out = []; do { let b = n % 128; n = Math.floor(n / 128); if (n > 0) b |= 128; out.push(b); } while (n > 0); return out; }
+  function concat(parts) {
+    let n = 0; parts.forEach(p => n += p.length);
+    const out = new Uint8Array(n); let i = 0; parts.forEach(p => { out.set(p, i); i += p.length; }); return out;
+  }
+  const str = s => { const b = enc.encode(s); return concat([Uint8Array.of(b.length >> 8, b.length & 255), b]); };
+  const packet = (head, body) => concat([Uint8Array.of(head), Uint8Array.from(varint(body.length)), body]);
+
+  class Client {
+    constructor(url, onMessage, onState) {
+      this.url = url; this.onMessage = onMessage; this.onState = onState;
+      this.ws = null; this.up = false; this.dead = false; this.subs = new Set(); this.queue = []; this.buf = new Uint8Array(0);
+      this.pid = 1; this.tries = 0; this.ping = 0;
+      this.open();
+    }
+    open() {
+      if (this.dead) return;
+      let ws;
+      try { ws = this.ws = new WebSocket(this.url, ["mqtt"]); } catch (e) { this.retry(); return; }
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => {
+        const body = concat([str("MQTT"), Uint8Array.of(4, 0x02, 0, 60), str("g" + rid())]);   // clean session, 60 s keep-alive
+        ws.send(packet(0x10, body));
+      };
+      ws.onmessage = e => this.read(new Uint8Array(e.data));
+      ws.onclose = () => { const was = this.up; this.up = false; clearInterval(this.ping); if (was) this.onState && this.onState(this, "down"); this.retry(); };
+      ws.onerror = () => {};
+    }
+    retry() { if (this.dead) return; const wait = Math.min(8000, 800 * 2 ** this.tries++); setTimeout(() => this.open(), wait); }
+    read(chunk) {
+      let b = this.buf.length ? concat([this.buf, chunk]) : chunk, i = 0;
+      while (b.length - i >= 2) {
+        let len = 0, mul = 1, j = i + 1, byte;
+        do { if (j >= b.length) { this.buf = b.slice(i); return; } byte = b[j++]; len += (byte & 127) * mul; mul *= 128; } while (byte & 128);
+        if (b.length < j + len) break;
+        this.packet(b[i], b.subarray(j, j + len));
+        i = j + len;
+      }
+      this.buf = b.slice(i);
+    }
+    packet(head, body) {
+      const type = head >> 4;
+      if (type === 2) {                          // CONNACK
+        if (body[1] !== 0) { this.ws.close(); return; }
+        this.up = true; this.tries = 0;
+        this.subs.forEach(t => this.sendSub(t));
+        const q = this.queue; this.queue = []; q.forEach(p => this.ws.send(p));
+        clearInterval(this.ping); this.ping = setInterval(() => { if (this.up) this.ws.send(Uint8Array.of(0xc0, 0)); }, 25000);
+        this.onState && this.onState(this, "up");
+      } else if (type === 3) {                   // PUBLISH
+        const tl = (body[0] << 8) | body[1], topic = dec.decode(body.subarray(2, 2 + tl));
+        const qos = (head >> 1) & 3, start = 2 + tl + (qos ? 2 : 0);
+        this.onMessage(topic, dec.decode(body.subarray(start)));
+      }                                          // SUBACK, PINGRESP: nothing to do
+    }
+    sendSub(topic) {
+      const id = this.pid = (this.pid % 65535) + 1;
+      this.ws.send(packet(0x82, concat([Uint8Array.of(id >> 8, id & 255), str(topic), Uint8Array.of(0)])));
+    }
+    subscribe(topic) { if (this.subs.has(topic)) return; this.subs.add(topic); if (this.up) this.sendSub(topic); }
+    // lossy: a snapshot that would wait behind a backlog is dropped, since the next one replaces it (a backlog is what turns a slow link into lag)
+    publish(topic, text, lossy) {
+      const p = packet(0x30, concat([str(topic), enc.encode(text)]));
+      if (this.up) { if (this.ws.bufferedAmount < (lossy ? 16e3 : 2e6)) this.ws.send(p); }
+      else if (this.queue.length < 50) this.queue.push(p);
+    }
+    close() { this.dead = true; this.up = false; clearInterval(this.ping); try { this.ws && this.ws.close(); } catch (e) {} }
+  }
+
+  // ---------------------------------------------------------------- the host tab
+  // Listens on every broker at once (players use whichever their network reaches).
+  function host(o) {
+    const guests = new Map();                    // player id -> { id, c, seat, last, open }
+    let base = "", stopped = false;
+    const topicFor = () => `${o.prefix}/${o.code()}`;
+    const pend = new Map();                      // message -> players it goes to (one broadcast is one object)
+    const flush = () => {
+      const items = [...pend]; pend.clear();
+      for (const [msg, set] of items) {
+        const out = o.thin ? o.thin(msg) : msg; if (!out) continue;
+        const text = JSON.stringify(out), lossy = out.t === "s";
+        clients.forEach(c => {
+          const to = [...set].filter(g => g.c === c), all = [...guests.values()].filter(g => g.c === c && g.open);
+          if (to.length > 1 && to.length === all.length) c.publish(base + "/all", text, lossy);
+          else to.forEach(g => c.publish(base + "/g/" + g.id, text, lossy));
+        });
+      }
+    };
+    const out = (g, msg) => { let s = pend.get(msg); if (!s) { s = new Set(); pend.set(msg, s); if (pend.size === 1) queueMicrotask(flush); } s.add(g); };
+    const direct = (g, msg) => g.c.publish(base + "/g/" + g.id, JSON.stringify(msg));
+    const drop = g => { if (!guests.has(g.id)) return; guests.delete(g.id); try { g.seat && g.seat.close(); } catch (e) {} };
+    const onMessage = c => (topic, text) => {
+      if (stopped || topic !== base + "/h") return;
+      let e; try { e = JSON.parse(text); } catch (err) { return; }
+      if (!e || typeof e.g !== "string" || e.g.length > 16) return;
+      let g = guests.get(e.g);
+      if (e.q) { direct({ id: e.g, c }, { _r: 1 }); return; }     // "are you there?" - yes, on this broker
+      if (e.x) { if (g) drop(g); return; }
+      if (!g) {
+        if (!e.m) { if (e.p) direct({ id: e.g, c }, { _k: 1 }); return; }   // from before this tab reloaded: have them come back in
+        g = { id: e.g, c, seat: null, last: Date.now(), open: true };
+        guests.set(g.id, g);
+        g.seat = o.connect({ send: m => { if (guests.get(g.id) === g) out(g, m); }, kick: () => { direct(g, { _k: 1 }); drop(g); } });
+      }
+      g.last = Date.now();
+      if (e.p) { direct(g, { _r: 1 }); return; }
+      if (e.m && typeof e.m === "object") g.seat.message(e.m);
+    };
+    const state = () => o.onState && o.onState(clients.some(c => c.up));
+    const clients = URLS.map(u => { const c = new Client(u, null, () => state()); c.onMessage = onMessage(c); return c; });
+    const listen = () => { base = topicFor(); clients.forEach(c => c.subscribe(base + "/h")); };
+    listen();
+    // a player who has gone quiet (closed the tab, lost the network) leaves their seat; the game keeps it for a while
+    const sweep = setInterval(() => { const now = Date.now(); guests.forEach(g => { if (now - g.last > 20000) drop(g); }); }, 5000);
+    return {
+      get up() { return clients.some(c => c.up); },
+      retopic: () => { guests.forEach(drop); listen(); },     // the code changed before anyone joined
+      close: () => { stopped = true; clearInterval(sweep); guests.forEach(drop); clients.forEach(c => c.close()); },
+    };
+  }
+
+  // ---------------------------------------------------------------- a player in another browser
+  // Asks every broker "is garden CODE here?" and uses the first that answers.
+  // claim("relay") must return true before the first message is sent, so the
+  // direct link and the relay never both take a seat.
+  function guest(o) {
+    const id = rid(), base = `${o.prefix}/${o.code}`;
+    let chosen = null, done = false, last = 0, beat = 0, probe = 0, gated = false;
+    const clients = URLS.map(u => new Client(u, null, null));
+    const finish = () => { if (done) return; done = true; clearInterval(beat); clearInterval(probe); clients.forEach(c => c.close()); };
+    const api = {
+      send: m => { if (chosen && !done) chosen.publish(base + "/h", JSON.stringify({ g: id, m })); },
+      close: () => {
+        if (done) return;
+        if (chosen) chosen.publish(base + "/h", JSON.stringify({ g: id, x: 1 }));   // "I'm leaving"
+        done = true; clearInterval(beat); clearInterval(probe);
+        setTimeout(() => clients.forEach(c => c.close()), 200);
+        o.closed && o.closed();
+      },
+      quiet: () => finish(),                     // the other route won: go away without telling the page
+    };
+    clients.forEach(c => {
+      c.subscribe(base + "/g/" + id); c.subscribe(base + "/all");
+      c.onMessage = (topic, text) => {
+        if (done) return;
+        let m; try { m = JSON.parse(text); } catch (e) { return; }
+        if (!chosen) {
+          if (!(topic.endsWith("/g/" + id) && m && m._r)) return;
+          if (o.claim && !o.claim("relay")) { finish(); return; }
+          chosen = c; clearInterval(probe);
+          clients.forEach(x => { if (x !== c) x.close(); });
+          c.publish(base + "/h", JSON.stringify({ g: id, m: o.first }));
+          last = Date.now();
+          beat = setInterval(() => {
+            if (done) return;
+            c.publish(base + "/h", JSON.stringify({ g: id, p: 1 }));
+            if (Date.now() - last > 15000) { finish(); o.closed && o.closed(); }   // the host has gone quiet
+          }, 4000);
+          return;
+        }
+        if (c !== chosen) return;
+        last = Date.now();
+        if (m && m._r) return;
+        if (m && m._k) { finish(); o.closed && o.closed(); return; }
+        if (topic.endsWith("/all") && !gated) return;      // broadcasts count once the host has spoken to us
+        if (topic.endsWith("/g/" + id)) gated = true;
+        o.deliver(m);
+      };
+    });
+    const ask = () => clients.forEach(c => { if (c.up) c.publish(base + "/h", JSON.stringify({ g: id, q: 1 })); });
+    probe = setInterval(ask, 2500); setTimeout(ask, 300);
+    // no broker reachable from this network at all: say so, so the direct link can take over
+    setTimeout(() => { if (!done && !chosen && !clients.some(c => c.up)) o.onNoRelay && o.onNoRelay(); }, 5000);
+    return api;
+  }
+
+  return { host, guest, Client, get urls() { return URLS; } };
+})();
+
+// Online version only: the lobby and the rules, run by the tab that created the
+// game. It mirrors engine.py and rooms.py with one big difference: this tab does
+// NOT know where Mr. X is. Mr. X's own browser keeps that to itself (online.js)
+// and hands over the whole route at the end, which is then checked here.
+const Table = (() => {
+  const N = BOARD.pos.length - 1, ROUNDS = 22, SURFACE = [3, 8, 13, 18, 24], SLOT = {t: 0, b: 1, u: 2};
+  const START_X = [35, 45, 51, 71, 78, 104, 106, 127, 132, 146, 166, 170, 172];
+  const START_D = [13, 26, 29, 34, 50, 53, 91, 94, 103, 112, 117, 123, 138, 141, 155, 174];
+  const TICKETS = [11, 8, 4], COLOURS = ["red", "blue", "green", "yellow", "violet", "orange"];
+  const LINKS = Array.from({length: N + 1}, () => ({t: [], b: [], u: [], w: []}));
+  for (const k of "tbuw") for (const r of BOARD[k]) { const a = r[0], b = r[r.length - 1]; LINKS[a][k].push(b); LINKS[b][k].push(a); }
+  const linked = (a, b, k) => k === "x" ? [..."tbuw"].some(q => LINKS[a][q].includes(b)) : LINKS[a][k].includes(b);
+
+  const rand = n => { const u = new Uint32Array(1), top = 2 ** 32 - 2 ** 32 % n; do crypto.getRandomValues(u); while (u[0] >= top); return u[0] % n; };
+  const word = (n, chars = "ABCDEFGHJKLMNPQRSTUVWXYZ") => Array.from({length: n}, () => chars[rand(chars.length)]).join("");
+  class Illegal extends Error {}
+  const no = t => { throw new Illegal(t); };
+
+  /** Can Mr. X leave this station at all? */
+  function xCanMove(at, busy, black) { return [...(black ? "tbuw" : "tbu")].some(k => LINKS[at][k].some(n => !busy.includes(n))); }
+
+  // ---- the game, as far as everybody may know it. Plain data, so it survives a reload.
+  function newGame(x, detectives) {
+    const n = detectives.length;
+    if (n < 1 || n > 5) no("The game needs 2 to 6 players.");
+    const owners = n === 1 ? [[detectives[0], 0], [detectives[0], 0]] : detectives.map((s, i) => [s, i]);
+    while (owners.length < 4) owners.push([0, -1]);
+    const spots = [...START_D];
+    return {
+      id: word(8), round: 1, turn: "x", xseat: x, black: 5, double: n === 5 ? 3 : 2, second: false,
+      pawns: owners.map(([s, w]) => [s, spots.splice(rand(spots.length), 1)[0], w, 0]),
+      wallets: n === 1 ? [TICKETS.map(t => 2 * t)] : detectives.map(() => [...TICKETS]),
+      log: [], busy: [], end: "",
+    };
+  }
+  const occupied = g => g.pawns.map(p => p[1]);
+  const pawnCan = (g, p, busy) => ["t", "b", "u"].some(k => (p[2] < 0 || g.wallets[p[2]][SLOT[k]]) && LINKS[p[1]][k].some(n => !busy.includes(n)));
+
+  function xMove(g, m) {
+    if (g.turn !== "x") no("It is not Mr. X's turn.");
+    if (m.d && g.second) no("Only one double move per round.");
+    if (m.d && !g.double) no("No double-move tickets left.");
+    if (m.k === "x" ? !g.black : !(m.k in SLOT)) no("No such ticket left.");
+    const surfaced = SURFACE.includes(g.log.length + 1), busy = occupied(g);
+    if (surfaced && (!Number.isInteger(m.at) || m.at < 1 || m.at > N || busy.includes(m.at))) no("Mr. X has to surface on a free station.");
+    if (m.k === "x") g.black--;
+    if (m.d) g.double--;
+    g.log.push([m.k, surfaced ? m.at : 0, m.d || g.second ? 1 : 0]);
+    g.busy.push(busy);
+    g.second = !!m.d;
+    if (!g.second) detectivesTurn(g);
+  }
+  function detectivesTurn(g) {
+    g.second = false; g.turn = "d";
+    for (const p of g.pawns) p[3] = 0;
+    const busy = occupied(g);
+    if (!g.pawns.some(p => pawnCan(g, p, busy))) { g.turn = "check"; g.end = "No detective can move any more."; }
+  }
+  function pawnMove(g, i, to, k) {
+    if (g.turn !== "d") no("It is not the detectives' turn.");
+    const p = g.pawns[i];
+    if (p[3]) no("That piece has already moved this round.");
+    if (!(k in SLOT) || !LINKS[p[1]][k].includes(to)) no("That ticket does not go there.");
+    if (occupied(g).includes(to)) no("Another piece is standing there.");
+    if (p[2] >= 0) { if (!g.wallets[p[2]][SLOT[k]]) no("No tickets of that kind left."); g.wallets[p[2]][SLOT[k]]--; }
+    p[1] = to; p[3] = 1;
+    const busy = occupied(g);
+    if (g.pawns.some(q => !q[3] && pawnCan(g, q, busy))) return;
+    if (g.round === ROUNDS) { g.turn = "check"; g.end = `Mr. X stayed free for all ${ROUNDS} rounds.`; }
+    else { g.round++; g.turn = "x"; }
+  }
+  /** Mr. X's browser says the game is over and shows the route as proof. */
+  function reveal(g, m) {
+    if (g.turn === "over") return;
+    const finish = (winner, why, path) => {
+      Object.assign(g, {turn: "over", winner, why});
+      if (path) { g.x0 = m.x0; g.x = path.length ? path[path.length - 1] : m.x0; g.log.forEach((l, i) => { l[1] = path[i]; }); }
+      else { g.x0 = g.x = 0; }
+    };
+    const path = Array.isArray(m.path) ? m.path : null;
+    if (!path) return finish("d", "Mr. X lost the trail and gave up.");
+    let at = m.x0, ok = START_X.includes(at) && path.length === g.log.length;
+    for (let i = 0; ok && i < path.length; i++) {
+      const [k, seen] = g.log[i], to = path[i];
+      ok = Number.isInteger(to) && linked(at, to, k) && !g.busy[i].includes(to) && (!SURFACE.includes(i + 1) || seen === to);
+      at = to;
+    }
+    if (!ok) return finish("d", "Mr. X's route did not add up.");
+    const busy = occupied(g);
+    if (busy.includes(at)) finish("d", `Mr. X was caught at station ${at}.`, path);
+    else if (g.turn === "check") finish("x", g.end, path);
+    else if (g.turn === "x" && !g.second && !xCanMove(at, busy, g.black > 0)) finish("d", `Mr. X is surrounded at station ${at}.`, path);
+  }
+
+  // ---- the table: seats and connections. A client is {push(obj)}.
+  class Room {
+    constructor(saved) {
+      Object.assign(this, saved || {code: word(6), seats: [], next: 1, wantx: 0, g: null});
+      this.clients = new Map();        // client -> seat id, 0 = watching
+      this.onChange = () => {};
+    }
+    save() { return {code: this.code, seats: this.seats, next: this.next, wantx: this.wantx, g: this.g}; }
+    seat(id) { return this.seats.find(s => s.id === id); }
+    clientOf(id) { for (const [c, s] of this.clients) if (s === id) return c; return null; }
+    broadcast() {
+      let g = null;
+      if (this.g) { const {busy, end, ...open} = this.g; g = open; }
+      // Everybody gets the very same message: it holds no secrets.
+      const text = JSON.stringify({t: "s", code: this.code, host: 1, wantx: this.wantx, g,
+        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) ? 1 : 0])}), msg = JSON.parse(text);
+      for (const c of this.clients.keys()) c.push(msg);
+      this.onChange(this);
+    }
+    attach(c, seat) {
+      const old = this.clientOf(seat.id);
+      if (old && old !== c) { this.clients.delete(old); old.push({t: "bye"}); }
+      this.clients.set(c, seat.id);
+      c.push({t: "you", id: seat.id, token: seat.token, code: this.code});
+      this.broadcast();
+    }
+    gone(c, leaving) {
+      const id = this.clients.get(c);
+      if (id === undefined) return;
+      this.clients.delete(c);
+      if (leaving && id && !this.g) this.remove(id);
+      this.broadcast();
+    }
+    remove(id) { this.seats = this.seats.filter(s => s.id !== id); if (this.wantx === id) this.wantx = 0; }
+    dropAbsent() { for (const s of [...this.seats]) if (!this.clientOf(s.id)) this.remove(s.id); }
+    handle(c, m) {
+      if (!m || typeof m !== "object") return;
+      if (m.t === "ping") return c.push({t: "pong"});
+      try {
+        if (m.t === "join" || m.t === "create") this.join(c, m);
+        else if (m.t === "resume") {
+          const s = this.seats.find(s => s.token === m.token);
+          if (!s || m.soft && this.clientOf(s.id)) return c.push({t: "gone"});
+          this.attach(c, s);
+        } else if (m.t === "watch") { this.clients.set(c, 0); c.push({t: "you", id: 0, code: this.code}); this.broadcast(); }
+        else if (m.t === "leave") this.gone(c, true);
+        else { const s = this.seat(this.clients.get(c)); if (s && this.act(s, m)) this.broadcast(); }
+      } catch (e) {
+        if (!(e instanceof Illegal)) throw e;
+        c.push({t: "err", m: e.message});
+        if (m.t === "mv") this.broadcast();
+      }
+    }
+    join(c, m) {
+      if (this.g) no("That game has already started. You can watch it.");
+      let name = String(m.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 16);
+      if (!name) no("Please enter your name.");
+      if (this.seats.length) this.dropAbsent();
+      if (this.seats.length >= 6) no("That table is full.");
+      const used = this.seats.map(s => s.colour), names = this.seats.map(s => s.name.toLowerCase()), base = name;
+      for (let n = 2; names.includes(name.toLowerCase()); n++) name = `${base.slice(0, 14)} ${n}`;
+      const s = {id: this.next++, name, token: word(16), colour: COLOURS.includes(m.colour) && !used.includes(m.colour) ? m.colour : COLOURS.find(q => !used.includes(q))};
+      this.seats.push(s); this.attach(c, s);
+    }
+    act(s, m) {
+      const g = this.g, host = s.id === 1;
+      if (m.t === "mv") {
+        if (!g) no("The game has not started.");
+        if (s.id === g.xseat) { xMove(g, m); return true; }
+        const p = Number.isInteger(m.p) && g.pawns[m.p], o = p && this.seat(p[0]);
+        if (!p) no("No such piece.");
+        if (o && o !== s && this.clientOf(o.id)) no(`${o.name} moves that piece.`);
+        pawnMove(g, m.p, m.to, m.k); return true;
+      }
+      if (m.t === "reveal" && g && s.id === g.xseat) { reveal(g, m); return true; }
+      if (m.t === "stuck" && g && s.id === g.xseat && g.second) { detectivesTurn(g); return true; }
+      if (m.t === "again" && g && g.turn === "over") { this.g = null; this.wantx = 0; return true; }
+      if (g) return false;
+      if (m.t === "colour" && COLOURS.includes(m.c)) {
+        if (this.seats.some(q => q !== s && q.colour === m.c)) no("Somebody already has that colour.");
+        s.colour = m.c; return true;
+      }
+      if (m.t === "wantx" && (m.id === 0 || this.seat(m.id))) {
+        if (!host && !(m.id === s.id && !this.wantx || m.id === 0 && this.wantx === s.id)) no("Only the host can change who plays Mr. X.");
+        this.wantx = m.id; return true;
+      }
+      if (m.t === "start") {
+        if (!host) no("The host starts the game.");
+        this.dropAbsent();
+        if (this.seats.length < 2) no("You need at least two players.");
+        const x = this.wantx || this.seats[rand(this.seats.length)].id;
+        this.g = newGame(x, this.seats.filter(q => q.id !== x).map(q => q.id)); return true;
+      }
+      return false;
+    }
+  }
+  return {Room, START_X, SURFACE, rand, xCanMove};
+})();
+
+// Online version only: stands in for the WebSocket to the Flask server, so the
+// rest of the page does not notice the difference. The tab that creates a game
+// runs it (table.js); the others reach that tab through free public relays
+// (relay.js). Mr. X's station stays in Mr. X's own browser until it surfaces.
+const Secret = {
+  // {game, x0, path}: kept across a reload of Mr. X's tab
+  load(id) { try { const s = JSON.parse(localStorage.getItem("sy-x")); return s && s.game === id ? s : null; } catch { return null; } },
+  save(s) { try { localStorage.setItem("sy-x", JSON.stringify(s)); } catch {} this.now = s; },
+  now: null,
+  get(g) {
+    if (this.now && this.now.game === g.id) return this.now;
+    let s = this.load(g.id);
+    if (!s && !g.log.length) s = {game: g.id, x0: Table.START_X[Table.rand(Table.START_X.length)], path: []};
+    if (s) this.save(s);
+    return s;
+  },
+};
+
+class OnlineSocket {
+  constructor() {
+    this.readyState = 0; this.me = 0; this.g = null; this.fresh = true; this.link = null; this.room = null; this.sent = "";
+    setTimeout(() => { if (this.readyState === 0) { this.readyState = 1; this.onopen(); } }, 0);
+  }
+  give(m) { if (this.readyState === 1) this.onmessage({data: JSON.stringify(m)}); }
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3; this.drop(); if (this.onclose) this.onclose();
+  }
+  drop() {
+    clearTimeout(this.timer);
+    if (this.room) { this.relay.close(); this.room = null; }
+    if (this.link) { const l = this.link; this.link = null; l.close(); }
+  }
+
+  // ---- from the page
+  send(text) {
+    let m = JSON.parse(text);
+    if (m.t === "create") return this.host(null, m);
+    if (m.t === "join" || m.t === "watch" || m.t === "resume") {
+      let saved = null; try { saved = JSON.parse(sessionStorage.getItem("sy-table")); } catch {}
+      if (m.t === "resume" && saved && saved.code === m.code) return this.host(saved, m);
+      return this.guest(m);
+    }
+    if (m.t === "ping" && !this.room && !this.link) return;
+    if (m.t === "leave" && this.room) {
+      // The game lives in this tab, so it ends for everybody.
+      for (const c of this.room.clients.keys()) if (c !== this.self) c.push({t: "gone"});
+      try { sessionStorage.removeItem("sy-table"); } catch {}
+      this.self = null; setTimeout(() => this.drop(), 300); return;
+    }
+    if (m.t === "mv" && this.g && this.g.xseat === this.me) {
+      const s = Secret.get(this.g);
+      s.path.push(m.to); Secret.save(s);
+      m = {t: "mv", k: m.k, d: m.d, at: Table.SURFACE.includes(s.path.length) ? m.to : 0};
+    }
+    this.pass(m);
+    if (m.t === "leave") this.drop();
+  }
+  pass(m) { if (this.room) this.room.handle(this.self, m); else if (this.link) this.link.send(m); }
+
+  // ---- this tab runs the game
+  host(saved, first) {
+    this.drop();
+    const room = this.room = new Table.Room(saved);
+    room.onChange = r => { try { sessionStorage.setItem("sy-table", JSON.stringify(r.save())); } catch {} };
+    this.self = {push: m => { const copy = JSON.stringify(m); queueMicrotask(() => this.take(JSON.parse(copy))); }};
+    this.relay = Relay.host({
+      prefix: OnlineSocket.PREFIX, code: () => room.code,
+      connect: o => {
+        const c = {push: o.send};
+        return {message: m => {
+          const entering = m.t === "join" || m.t === "resume" || m.t === "watch";
+          if (!entering && m.t !== "ping" && !room.clients.has(c)) return o.kick();   // knows us from before a reload
+          if (m.t !== "create") room.handle(c, m);
+        }, close: () => room.gone(c, false)};
+      },
+    });
+    room.handle(this.self, first);
+    setTimeout(() => { if (this.room === room && !this.relay.up) this.give({t: "err", m: "No relay answers. Others cannot join from here yet."}); }, 8000);
+  }
+  // ---- the game runs in somebody else's tab
+  guest(first) {
+    this.drop();
+    const l = this.link = Relay.guest({
+      prefix: OnlineSocket.PREFIX, code: String(first.code || "").toUpperCase(), first,
+      deliver: m => { clearTimeout(this.timer); if (this.link === l) this.take(m); },
+      closed: () => { if (this.link === l) { this.link = null; this.close(); } },
+      onNoRelay: () => this.give({t: "err", m: "No relay answers on this network. Try another one."}),
+    });
+    // A host who reloads needs a moment, so keep a seat's claim alive longer.
+    this.timer = setTimeout(() => { if (this.link === l) { this.drop(); this.give({t: "gone"}); } }, first.t === "resume" && !first.soft ? 45000 : 12000);
+  }
+
+  // ---- to the page
+  take(m) {
+    if (m.t === "you") this.me = m.id;
+    else if (m.t === "err") this.fresh = true;
+    else if (m.t === "s") {
+      this.g = m.g;
+      if (m.g && this.me && m.g.xseat === this.me && m.g.turn !== "over" && !this.fill(m.g)) return;
+    }
+    this.give(m);
+  }
+  /** Add what only Mr. X knows. False = an old state from before our last move. */
+  fill(g) {
+    const s = Secret.get(g), n = g.log.length;
+    if (s && s.path.length > n) {
+      if (!this.fresh) return false;
+      s.path.length = n; Secret.save(s);         // that move was refused or never arrived
+    }
+    this.fresh = false;
+    if (!s || s.path.length < n) { this.reveal(g, {t: "reveal", path: null}); g.x = g.x0 = 0; g.turn = "check"; return true; }
+    g.x0 = s.x0; g.x = n ? s.path[n - 1] : s.x0;
+    g.log.forEach((l, i) => { l[1] = s.path[i]; });
+    const busy = g.pawns.map(p => p[1]), free = Table.xCanMove(g.x, busy, g.black > 0);
+    if (g.second && !free) this.reveal(g, {t: "stuck"});
+    else if (busy.includes(g.x) || g.turn === "check" || g.turn === "x" && !free) {
+      this.reveal(g, {t: "reveal", x0: s.x0, path: s.path}); g.turn = "check";
+    }
+    return true;
+  }
+  reveal(g, m) {
+    const key = [g.id, g.round, g.turn, g.log.length, m.t].join();
+    if (this.sent !== key) { this.sent = key; queueMicrotask(() => this.pass(m)); }
+  }
+}
+OnlineSocket.PREFIX = "ydv-scotland-yard/v1";
+
+// Lobby, turns and panel. Legal moves are worked out here so a tap answers at
+// once; the server checks every move and has the last word.
+const $ = id => document.getElementById(id);
+const COLOURS = {red: "#ff6b6b", blue: "#63a8ff", green: "#6fdc8c", yellow: "#ffe45c", violet: "#bb95ff", orange: "#ff9f45"};
+const KIND = {t: "Taxi", b: "Bus", u: "Underground", x: "Black", w: "Ferry"};
+const SURFACE = [3, 8, 13, 18, 24], ROUNDS = 22, SLOT = {t: 0, b: 1, u: 2};
+const store = {
+  get(k) { try { return localStorage.getItem("sy-" + k); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem("sy-" + k) : localStorage.setItem("sy-" + k, v); } catch {} },
+};
+/** Tiny element builder; text always goes in as text, never as HTML. */
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in props) k in e && k !== "style" ? e[k] = props[k] : e.setAttribute(k, props[k]);
+  e.append(...kids.filter(k => k != null && k !== false));
+  return e;
+}
+/** Rebuild a part of the page only when what it shows has changed. */
+const seen = {};
+function part(id, key, build) {
+  key = JSON.stringify(key);
+  if (seen[id] === key) return;
+  seen[id] = key; $(id).replaceChildren(...build().filter(Boolean));
+}
+
+let S = null, me = 0, sel = null, black = false, dbl = false, busy = false, lastTurn = "";
+
+const ONLINE = typeof OnlineSocket !== "undefined", CODE = ONLINE ? 6 : 4;
+// ---- connection ----------------------------------------------------------
+let ws, retry = 0, pinged = 0, session = null, homeNote = "", tablesTimer = 0;
+try { session = JSON.parse(sessionStorage.getItem("sy")); } catch {}
+function send(m) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } toast("Reconnecting\u2026"); return false; }
+function remember(v) {
+  session = v; const j = JSON.stringify(v);
+  try { v ? sessionStorage.setItem("sy", j) : sessionStorage.removeItem("sy"); } catch {}
+  store.set("seat", v && v.token ? j : null);
+}
+function connect() {
+  ws = ONLINE ? new OnlineSocket() : new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.onopen = () => {
+    retry = 0; $("net").textContent = "Connected"; ping();
+    const code = location.hash.slice(1).toUpperCase();
+    let old = null; try { old = JSON.parse(store.get("seat")); } catch {}
+    if (session) send(session.token ? {t: "resume", ...session} : {t: "watch", code: session.code});
+    else if (old && (!code || old.code === code)) send({t: "resume", soft: 1, ...old});
+  };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.t === "s") { S = m; busy = false; render(); }
+    else if (m.t === "you") {
+      me = m.id; remember({code: m.code, token: m.token}); history.replaceState(null, "", "#" + m.code);
+    }
+    else if (m.t === "err") { busy = false; toast(m.m); if (!S) { delete seen.card; render(); } }
+    else if (m.t === "gone") {
+      if (session) homeNote = ONLINE ? "That game has ended, or its host has left." : "That game is no longer on the server.";
+      else if (joining) homeNote = ONLINE ? "No game answers to that code. Check it, and that the host still has the page open." : "No game has that code. Check it and try again.";
+      quit();
+    }
+    else if (m.t === "bye") { ws.onclose = null; ws.close(); S = null; $("panel").hidden = true; $("veil").hidden = false; part("card", "bye", () => [h("h1", {}, "Opened in another tab"), h("p", {}, "This game carries on there."), h("button", {className: "go", onclick: () => location.reload()}, "Play here instead")]); }
+    else if (m.t === "pong") $("net").textContent = Math.max(1, Math.round(performance.now() - pinged)) + " ms";
+  };
+  ws.onclose = () => { $("net").textContent = "Reconnecting\u2026"; busy = false; setTimeout(connect, Math.min(3000, 150 * 2 ** retry++)); };
+}
+function ping() { pinged = performance.now(); if (ws.readyState === 1) ws.send('{"t":"ping"}'); }
+setInterval(() => { if (!document.hidden) ping(); }, 15000);
+let joining = false;
+function quit() {
+  joining = false; remember(null); S = null; me = 0; sel = null; busy = false;
+  history.replaceState(null, "", location.pathname); document.title = "Scotland Yard";
+  delete seen.card; render();
+}
+let toastTimer;
+function toast(t) { const e = $("toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => e.classList.remove("on"), 2600); }
+
+// ---- rules the browser needs ----------------------------------------------
+const seat = id => S.seats.find(s => s[0] === id);
+const myX = () => S.g.xseat === me;
+const colourOf = p => p[0] ? COLOURS[(seat(p[0]) || [])[2]] || "#cfd8dc" : "#cfd8dc";
+const mayMove = p => { const o = p[0] && seat(p[0]); return me && !myX() && (!o || p[0] === me || !o[3]); };
+/** Map of station -> tickets that lead there. */
+function movesFrom(from, have, ferry, onlyBlack) {
+  const taken = new Set(S.g.pawns.map(p => p[1])), out = new Map(), L = Map2D.LINKS[from];
+  for (const k of ferry ? "tbuw" : "tbu") {
+    if (k !== "w" && !onlyBlack && !have[SLOT[k]]) continue;
+    const ticket = onlyBlack || k === "w" ? "x" : k;
+    for (const n of L[k]) if (!taken.has(n)) { const l = out.get(n) || []; if (!l.includes(ticket)) l.push(ticket); out.set(n, l); }
+  }
+  return out;
+}
+const pawnMoves = i => { const p = S.g.pawns[i]; return p[3] ? new Map() : movesFrom(p[1], p[2] < 0 ? [1, 1, 1] : S.g.wallets[p[2]]); };
+let targets = new Map(), movable = [];
+function plan() {
+  const g = S.g; targets = new Map(); movable = [];
+  if (busy || !me || g.turn === "over" || g.turn === "check") return;
+  if (g.turn === "x") { if (myX()) targets = movesFrom(g.x, [1, 1, 1], g.black > 0, black && g.black > 0); return; }
+  if (myX()) return;
+  movable = g.pawns.map((p, i) => i).filter(i => mayMove(g.pawns[i]) && pawnMoves(i).size);
+  if (!movable.includes(sel)) sel = movable.find(i => g.pawns[i][0] === me) ?? movable[0] ?? null;
+  if (sel != null) targets = pawnMoves(sel);
+}
+
+// ---- moving ------------------------------------------------------------------
+function choose(n) {
+  const kinds = targets.get(n);
+  if (!kinds) return;
+  if (kinds.length === 1) return move(n, kinds[0]);
+  const box = $("pick"), [x, y] = Map2D.screen(n);
+  box.replaceChildren(...kinds.map(k => h("button", {className: "chip " + k, onclick: () => move(n, k)}, h("i"), KIND[k])));
+  box.hidden = false;
+  const w = box.offsetWidth / 2 + 6, W = $("map").clientWidth;
+  box.style.left = Math.min(W - w, Math.max(w, x)) + "px"; box.style.top = Math.max(76, y) + "px";
+  box.firstChild.focus({preventScroll: true});
+}
+function move(to, k) {
+  $("pick").hidden = true;
+  const g = S.g;
+  if (busy || !targets.has(to)) return;
+  if (g.turn === "x") {
+    if (!send({t: "mv", to, k, d: dbl ? 1 : 0})) return;
+    g.x = to; black = dbl = false;
+  } else {
+    if (!send({t: "mv", p: sel, to, k})) return;
+    g.pawns[sel][1] = to; g.pawns[sel][3] = 1;
+  }
+  busy = true; render();       // draw it now, the server confirms a moment later
+}
+Map2D.onTap = (x, y) => {
+  $("pick").hidden = true;
+  if (!S || !S.g) return;
+  const own = Map2D.hit(x, y, movable.map(i => S.g.pawns[i][1])), n = Map2D.hit(x, y, targets.keys(), 34);
+  if (n) choose(n);
+  else if (own) { sel = movable.find(i => S.g.pawns[i][1] === own); render(); }
+};
+Map2D.onMove = (x, y) => S && S.g && (Map2D.hit(x, y, targets.keys(), 34) || Map2D.hit(x, y, movable.map(i => S.g.pawns[i][1])));
+addEventListener("keydown", e => { if (e.key === "Escape") $("pick").hidden = true; });
+
+// ---- drawing -------------------------------------------------------------------
+function render() {
+  const g = S && S.g;
+  $("panel").hidden = !g; $("veil").hidden = !!g; $("pick").hidden = true;
+  if (!g) {
+    lastTurn = ""; sel = null; black = dbl = false;
+    Map2D.show({pieces: [], targets: []});
+    return S ? lobby() : home();
+  }
+  delete seen.card; clearInterval(tablesTimer);
+  const turn = g.turn + g.round;
+  if (turn !== lastTurn) sel = null;       // each round starts with your own piece
+  plan();
+  const over = g.turn === "over", x = seat(g.xseat), xName = x ? x[1] : "Mr. X";
+  let ghost = 0;
+  if (!over) g.log.forEach((l, i) => { if (SURFACE.includes(i + 1)) ghost = l[1] || ghost; });
+  const pieces = g.pawns.map((p, i) => ({key: i, at: p[1], colour: colourOf(p), text: p[0] ? (seat(p[0]) || [, "?"])[1][0].toUpperCase() : "P", faded: g.turn === "d" && p[3]}));
+  if (g.x) pieces.push({key: "x", at: g.x, colour: "#f4f7f7", text: "X"});
+  Map2D.show({pieces, targets: [...targets], ghost: ghost === g.x ? 0 : ghost, sel: g.turn === "d" ? sel : g.x && g.turn === "x" ? "x" : null, trail: over && g.x0 ? [g.x0, ...g.log.map(l => l[1])] : null});
+
+  const mine = targets.size > 0, waiting = g.pawns.filter((p, i) => !p[3] && pawnMoves(i).size);
+  const names = [...new Set(waiting.map(p => p[0] ? (seat(p[0]) || [, "?"])[1] : "the police"))];
+  let head, sub = "";
+  if (over) { head = g.winner === "x" ? (myX() ? "You got away" : "Mr. X got away") : myX() ? "You were caught" : "Mr. X is caught"; sub = g.why; }
+  else if (g.turn === "check") { head = "Checking Mr. X\u2019s route"; sub = x && !x[3] ? `${xName} is offline. The game waits.` : ""; }
+  else if (g.turn === "x") {
+    head = myX() ? (g.second ? "Your second move" : "Your move, Mr. X") : "Mr. X is moving";
+    const k = g.log.length + 1, next = SURFACE.find(r => r >= k);
+    sub = next === k ? "Mr. X surfaces after this move." : next ? `Mr. X surfaces after move ${next}.` : "";
+    if (!myX() && x && !x[3]) sub = `${xName} is offline. The game waits.`;
+  } else { head = mine ? "Your move" : myX() ? "Detectives are moving" : "Waiting"; sub = mine ? "Pick one of the ringed stations." : names.length ? "Still to move: " + names.join(", ") : ""; }
+  if (!me) sub = (sub ? sub + " " : "") + "You are watching.";
+  part("status", [head, sub, g.round], () => [h("h1", {}, head), h("div", {className: "rd"}, String(g.round), h("small", {}, " / " + ROUNDS)), sub && h("p", {}, sub)]);
+  document.title = mine ? "\u25cf Your move \u2013 Scotland Yard" : "Scotland Yard";
+
+  const list = [...targets].sort((a, b) => a[0] - b[0]);
+  const host = S.host === me;
+  part("act", [over, host, list, movable, sel, black, dbl, g.black, g.double, g.second, g.turn], () => {
+    if (over) return [host ? h("button", {className: "go", onclick: () => send({t: "again"})}, "Play again") : h("p", {}, "The host can start another game.")];
+    if (!mine) return [];
+    const out = [];
+    if (g.turn === "x") {
+      const tog = (on, name, left, set) => h("button", {className: "tog", "aria-pressed": on, disabled: !left, onclick: set}, name, h("small", {}, left + " left"));
+      out.push(h("div", {className: "chips"},
+        tog(black, "Black ticket", g.black, () => { black = !black; render(); }),
+        !g.second && tog(dbl, "Double move", g.double, () => { dbl = !dbl; render(); })));
+    } else if (movable.length > 1) {
+      out.push(h("div", {className: "chips pieces"}, ...movable.map(i => {
+        const p = g.pawns[i];
+        return h("button", {className: "chip", style: "--c:" + colourOf(p), "aria-pressed": i === sel, onclick: () => { sel = i; render(); Map2D.focus(p[1]); }}, h("i"), (p[0] ? p[0] === me ? "You" : seat(p[0])[1] : "Police") + " at " + p[1]);
+      })));
+    }
+    out.push(h("h2", {}, "Tap the map, or go to"));
+    out.push(h("div", {className: "chips"}, ...list.flatMap(([n, ks]) => ks.map(k => h("button", {className: "chip " + k, title: KIND[k], "aria-label": `${KIND[k]} to ${n}`, onclick: () => move(n, k)}, h("i"), String(n))))));
+    return out;
+  });
+
+  part("log", g.log, () => {
+    const cells = [];
+    for (let i = 1; i <= Math.max(24, g.log.length); i++) {
+      const l = g.log[i - 1], s = SURFACE.includes(i);
+      cells.push(h("li", {className: [s && "s", l && l[0], l && "k-" + l[0], l && !s && "h"].filter(Boolean).join(" "), title: l ? `Move ${i}: ${KIND[l[0]]}${l[1] ? " to " + l[1] : ""}` : s ? `Mr. X surfaces after move ${i}` : ""},
+        h("b", {}, String(i)), h("span", {}, l ? l[1] ? String(l[1]) : KIND[l[0]][0] : ""), l && l[2] ? h("em", {}, "2\u00d7") : null));
+    }
+    return [h("h2", {}, "Mr. X\u2019s travel log"), h("ol", {}, ...cells)];
+  });
+
+  part("team", [S.seats, g.pawns.map(p => [p[0], p[3], p[2]]), g.wallets, g.black, g.double, g.turn], () => {
+    const tix = v => h("span", {className: "tix"}, ...v.map(([k, n]) => h("span", {className: (k === "2" ? "x two" : k) + (n ? "" : " zero"), title: k === "2" ? "Double moves" : KIND[k] + " tickets"}, k === "2" ? n + " double" : String(n))));
+    const who = (c, name, t, cls) => h("div", {className: "who " + cls}, h("span", {className: "dot", style: "--c:" + c}), h("span", {className: "n"}, name), t);
+    const rows = [who("#f4f7f7", `Mr. X: ${xName}${myX() ? " (you)" : ""}`, tix([["x", g.black], ["2", g.double]]), x && x[3] ? "" : "off")];
+    for (const s of S.seats) {
+      const ps = g.pawns.filter(p => p[0] === s[0]);
+      if (ps.length) rows.push(who(COLOURS[s[2]], s[1] + (s[0] === me ? " (you)" : s[3] ? "" : " (offline)"), tix(["t", "b", "u"].map((k, i) => [k, g.wallets[ps[0][2]][i]])), (s[3] ? "" : "off ") + (g.turn === "d" && ps.every(p => p[3]) ? "done" : "")));
+    }
+    const cops = g.pawns.filter(p => !p[0]);
+    if (cops.length) rows.push(who("#cfd8dc", cops.length > 1 ? cops.length + " police" : "Police", h("small", {}, "no tickets needed"), g.turn === "d" && cops.every(p => p[3]) ? "done" : ""));
+    return rows;
+  });
+
+  if (turn !== lastTurn && mine) Map2D.focus(g.turn === "x" ? g.x : g.pawns[sel][1]);
+  if (!lastTurn && !mine) Map2D.focus(g.x || (g.pawns.find(p => p[0] === me) || g.pawns[0])[1]);
+  $("leave").textContent = ONLINE && host ? "End game for everyone" : "Leave game";
+  if (over && lastTurn !== turn) { Map2D.fit(); $("panel").scrollTop = 0; }
+  lastTurn = turn;
+}
+$("leave").onclick = () => { send({t: "leave"}); quit(); };
+
+function swatches(current, taken, pick) {
+  return h("div", {className: "sws", role: "group", "aria-label": "Colour"}, ...Object.keys(COLOURS).map(c =>
+    h("button", {type: "button", style: "--c:" + COLOURS[c], title: c, "aria-label": c, "aria-pressed": c === current, disabled: taken.includes(c) && c !== current, onclick: e => pick(c, e.currentTarget)})));
+}
+
+function home() {
+  part("card", "home" + homeNote, () => {
+    let colour = store.get("colour") || "red";
+    const name = h("input", {type: "text", maxLength: 16, value: store.get("name") || "", autocomplete: "nickname"});
+    const code = h("input", {type: "text", maxLength: CODE, value: location.hash.slice(1, CODE + 1).toUpperCase(), placeholder: "ABCDEF".slice(0, CODE), autocapitalize: "characters", autocomplete: "off", "aria-label": "Game code"});
+    const pub = h("input", {type: "checkbox", checked: true});
+    const go = (t, extra) => {
+      if (t !== "watch" && !name.value.trim()) { name.focus(); return toast("Please enter your name."); }
+      store.set("name", name.value.trim()); store.set("colour", colour); homeNote = ""; joining = true;
+      send({t, name: name.value, colour, ...extra});
+    };
+    const join = t => code.value.trim().length === CODE ? go(t, {code: code.value.trim()}) : (code.focus(), toast(`Enter the ${CODE === 6 ? "six" : "four"}-letter code.`));
+    code.onkeydown = e => { if (e.key === "Enter") join("join"); };
+    const invited = code.value.length === CODE;
+    const list = h("div", {id: "tables"});
+    const load = async () => {
+      if (document.hidden || ONLINE) return;
+      try {
+        const t = await (await fetch("tables")).json();
+        list.replaceChildren(...t.map(([c, host, n]) => h("div", {className: "who seat"}, h("span", {className: "n"}, `${host}\u2019s game`), h("small", {}, `${n} of 6`), h("button", {onclick: () => go("join", {code: c})}, "Join"))));
+      } catch {}
+    };
+    clearInterval(tablesTimer); tablesTimer = setInterval(load, 4000); load();
+    const create = h("button", {className: invited ? "" : "go", onclick: () => go("create", {public: pub.checked})}, "Create a game");
+    return [
+      h("div", {}, h("h1", {}, "Scotland Yard"), h("p", {}, homeNote || "One player vanishes into London. Everyone else hunts them down.")),
+      h("label", {}, "Your name", name),
+      swatches(colour, [], (c, b) => { colour = c; for (const o of b.parentNode.children) o.setAttribute("aria-pressed", o === b); }),
+      h("div", {className: "row"}, code, h("button", {className: invited ? "go" : "", onclick: () => join("join")}, "Join"), h("button", {onclick: () => join("watch")}, "Watch")),
+      h("div", {className: "row"}, create, !ONLINE && h("label", {className: "check"}, pub, "List it for others")),
+      list,
+    ];
+  });
+}
+
+function lobby() {
+  clearInterval(tablesTimer);
+  const host = S.host === me, online = S.seats.filter(s => s[3]).length;
+  part("card", [S.code, S.seats, S.host, S.wantx, me], () => {
+    const mine = seat(me), det = Math.max(1, S.seats.length - 1), police = Math.max(0, 4 - Math.max(2, det));
+    const rows = S.seats.map(s => {
+      const isX = S.wantx === s[0], can = host || s[0] === me && (isX || !S.wantx);
+      return h("div", {className: "who seat" + (s[3] ? "" : " off")}, h("span", {className: "dot", style: "--c:" + COLOURS[s[2]]}),
+        h("span", {className: "n"}, s[1] + (s[0] === me ? " (you)" : "") + (s[0] === S.host ? ", host" : "")),
+        can ? h("button", {className: isX ? "isx" : "", "aria-pressed": isX, onclick: () => send({t: "wantx", id: isX ? 0 : s[0]})}, isX ? "Mr. X" : "Make Mr. X") : isX ? h("small", {}, "Mr. X") : null);
+    });
+    const link = location.origin + location.pathname + "#" + S.code;
+    return [
+      h("div", {className: "row"}, h("div", {className: "grow"}, h("p", {}, "Game code"), h("div", {className: "code"}, S.code)), h("button", {onclick: () => copy(link)}, "Copy invite link")),
+      h("div", {}, ...rows),
+      mine && swatches(mine[2], S.seats.map(s => s[2]), c => send({t: "colour", c})),
+      h("p", {}, `${S.wantx ? "" : "Mr. X is drawn at random. "}${det === 1 ? "The detective runs two pieces and shares 22 taxi, 16 bus and 8 underground tickets." : "Each detective gets 11 taxi, 8 bus and 4 underground tickets."}${police ? ` ${police} police ${police > 1 ? "pieces help" : "piece helps"} out.` : ""} Mr. X gets 5 black tickets and ${det === 5 ? 3 : 2} double moves.`),
+      ONLINE && host && h("p", {}, "The game runs in this tab. Keep it open and in front until you finish."),
+      h("div", {className: "row"}, host ? h("button", {className: "go", disabled: online < 2, onclick: () => send({t: "start"})}, online < 2 ? "Waiting for players" : "Start the game") : h("p", {className: "grow"}, me ? "Waiting for the host to start." : "You are watching."), h("button", {onclick: () => { send({t: "leave"}); quit(); }}, "Leave")),
+    ];
+  });
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {                      // plain http on a home network has no clipboard API
+    const t = h("textarea", {value: text}); document.body.append(t); t.select(); document.execCommand("copy"); t.remove();
+  }
+  toast("Invite link copied");
+}
+
+render(); connect();
+</script>
+</body>
+</html>

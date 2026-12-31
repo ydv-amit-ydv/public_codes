@@ -1,0 +1,127 @@
+// Online version only: stands in for the WebSocket to the Flask server, so the
+// rest of the page does not notice the difference. The tab that creates a game
+// runs it (table.js); the others reach that tab through free public relays
+// (relay.js). Mr. X's station stays in Mr. X's own browser until it surfaces.
+const Secret = {
+  // {game, x0, path}: kept across a reload of Mr. X's tab
+  load(id) { try { const s = JSON.parse(localStorage.getItem("sy-x")); return s && s.game === id ? s : null; } catch { return null; } },
+  save(s) { try { localStorage.setItem("sy-x", JSON.stringify(s)); } catch {} this.now = s; },
+  now: null,
+  get(g) {
+    if (this.now && this.now.game === g.id) return this.now;
+    let s = this.load(g.id);
+    if (!s && !g.log.length) s = {game: g.id, x0: Table.START_X[Table.rand(Table.START_X.length)], path: []};
+    if (s) this.save(s);
+    return s;
+  },
+};
+
+class OnlineSocket {
+  constructor() {
+    this.readyState = 0; this.me = 0; this.g = null; this.fresh = true; this.link = null; this.room = null; this.sent = "";
+    setTimeout(() => { if (this.readyState === 0) { this.readyState = 1; this.onopen(); } }, 0);
+  }
+  give(m) { if (this.readyState === 1) this.onmessage({data: JSON.stringify(m)}); }
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3; this.drop(); if (this.onclose) this.onclose();
+  }
+  drop() {
+    clearTimeout(this.timer);
+    if (this.room) { this.relay.close(); this.room = null; }
+    if (this.link) { const l = this.link; this.link = null; l.close(); }
+  }
+
+  // ---- from the page
+  send(text) {
+    let m = JSON.parse(text);
+    if (m.t === "create") return this.host(null, m);
+    if (m.t === "join" || m.t === "watch" || m.t === "resume") {
+      let saved = null; try { saved = JSON.parse(sessionStorage.getItem("sy-table")); } catch {}
+      if (m.t === "resume" && saved && saved.code === m.code) return this.host(saved, m);
+      return this.guest(m);
+    }
+    if (m.t === "ping" && !this.room && !this.link) return;
+    if (m.t === "leave" && this.room) {
+      // The game lives in this tab, so it ends for everybody.
+      for (const c of this.room.clients.keys()) if (c !== this.self) c.push({t: "gone"});
+      try { sessionStorage.removeItem("sy-table"); } catch {}
+      this.self = null; setTimeout(() => this.drop(), 300); return;
+    }
+    if (m.t === "mv" && this.g && this.g.xseat === this.me) {
+      const s = Secret.get(this.g);
+      s.path.push(m.to); Secret.save(s);
+      m = {t: "mv", k: m.k, d: m.d, at: Table.SURFACE.includes(s.path.length) ? m.to : 0};
+    }
+    this.pass(m);
+    if (m.t === "leave") this.drop();
+  }
+  pass(m) { if (this.room) this.room.handle(this.self, m); else if (this.link) this.link.send(m); }
+
+  // ---- this tab runs the game
+  host(saved, first) {
+    this.drop();
+    const room = this.room = new Table.Room(saved);
+    room.onChange = r => { try { sessionStorage.setItem("sy-table", JSON.stringify(r.save())); } catch {} };
+    this.self = {push: m => { const copy = JSON.stringify(m); queueMicrotask(() => this.take(JSON.parse(copy))); }};
+    this.relay = Relay.host({
+      prefix: OnlineSocket.PREFIX, code: () => room.code,
+      connect: o => {
+        const c = {push: o.send};
+        return {message: m => {
+          const entering = m.t === "join" || m.t === "resume" || m.t === "watch";
+          if (!entering && m.t !== "ping" && !room.clients.has(c)) return o.kick();   // knows us from before a reload
+          if (m.t !== "create") room.handle(c, m);
+        }, close: () => room.gone(c, false)};
+      },
+    });
+    room.handle(this.self, first);
+    setTimeout(() => { if (this.room === room && !this.relay.up) this.give({t: "err", m: "No relay answers. Others cannot join from here yet."}); }, 8000);
+  }
+  // ---- the game runs in somebody else's tab
+  guest(first) {
+    this.drop();
+    const l = this.link = Relay.guest({
+      prefix: OnlineSocket.PREFIX, code: String(first.code || "").toUpperCase(), first,
+      deliver: m => { clearTimeout(this.timer); if (this.link === l) this.take(m); },
+      closed: () => { if (this.link === l) { this.link = null; this.close(); } },
+      onNoRelay: () => this.give({t: "err", m: "No relay answers on this network. Try another one."}),
+    });
+    // A host who reloads needs a moment, so keep a seat's claim alive longer.
+    this.timer = setTimeout(() => { if (this.link === l) { this.drop(); this.give({t: "gone"}); } }, first.t === "resume" && !first.soft ? 45000 : 12000);
+  }
+
+  // ---- to the page
+  take(m) {
+    if (m.t === "you") this.me = m.id;
+    else if (m.t === "err") this.fresh = true;
+    else if (m.t === "s") {
+      this.g = m.g;
+      if (m.g && this.me && m.g.xseat === this.me && m.g.turn !== "over" && !this.fill(m.g)) return;
+    }
+    this.give(m);
+  }
+  /** Add what only Mr. X knows. False = an old state from before our last move. */
+  fill(g) {
+    const s = Secret.get(g), n = g.log.length;
+    if (s && s.path.length > n) {
+      if (!this.fresh) return false;
+      s.path.length = n; Secret.save(s);         // that move was refused or never arrived
+    }
+    this.fresh = false;
+    if (!s || s.path.length < n) { this.reveal(g, {t: "reveal", path: null}); g.x = g.x0 = 0; g.turn = "check"; return true; }
+    g.x0 = s.x0; g.x = n ? s.path[n - 1] : s.x0;
+    g.log.forEach((l, i) => { l[1] = s.path[i]; });
+    const busy = g.pawns.map(p => p[1]), free = Table.xCanMove(g.x, busy, g.black > 0);
+    if (g.second && !free) this.reveal(g, {t: "stuck"});
+    else if (busy.includes(g.x) || g.turn === "check" || g.turn === "x" && !free) {
+      this.reveal(g, {t: "reveal", x0: s.x0, path: s.path}); g.turn = "check";
+    }
+    return true;
+  }
+  reveal(g, m) {
+    const key = [g.id, g.round, g.turn, g.log.length, m.t].join();
+    if (this.sent !== key) { this.sent = key; queueMicrotask(() => this.pass(m)); }
+  }
+}
+OnlineSocket.PREFIX = "ydv-scotland-yard/v1";

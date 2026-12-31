@@ -25,6 +25,7 @@ function part(id, key, build) {
 
 let S = null, me = 0, sel = null, black = false, dbl = false, busy = false, lastTurn = "";
 
+const ONLINE = typeof OnlineSocket !== "undefined", CODE = ONLINE ? 6 : 4;
 // ---- connection ----------------------------------------------------------
 let ws, retry = 0, pinged = 0, session = null, homeNote = "", tablesTimer = 0;
 try { session = JSON.parse(sessionStorage.getItem("sy")); } catch {}
@@ -35,7 +36,7 @@ function remember(v) {
   store.set("seat", v && v.token ? j : null);
 }
 function connect() {
-  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws = ONLINE ? new OnlineSocket() : new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
   ws.onopen = () => {
     retry = 0; $("net").textContent = "Connected"; ping();
     const code = location.hash.slice(1).toUpperCase();
@@ -51,8 +52,8 @@ function connect() {
     }
     else if (m.t === "err") { busy = false; toast(m.m); if (!S) { delete seen.card; render(); } }
     else if (m.t === "gone") {
-      if (session) homeNote = "That game is no longer on the server.";
-      else if (joining) homeNote = "No game has that code. Check it and try again.";
+      if (session) homeNote = ONLINE ? "That game has ended, or its host has left." : "That game is no longer on the server.";
+      else if (joining) homeNote = ONLINE ? "No game answers to that code. Check it, and that the host still has the page open." : "No game has that code. Check it and try again.";
       quit();
     }
     else if (m.t === "bye") { ws.onclose = null; ws.close(); S = null; $("panel").hidden = true; $("veil").hidden = false; part("card", "bye", () => [h("h1", {}, "Opened in another tab"), h("p", {}, "This game carries on there."), h("button", {className: "go", onclick: () => location.reload()}, "Play here instead")]); }
@@ -90,7 +91,7 @@ const pawnMoves = i => { const p = S.g.pawns[i]; return p[3] ? new Map() : moves
 let targets = new Map(), movable = [];
 function plan() {
   const g = S.g; targets = new Map(); movable = [];
-  if (busy || !me || g.turn === "over") return;
+  if (busy || !me || g.turn === "over" || g.turn === "check") return;
   if (g.turn === "x") { if (myX()) targets = movesFrom(g.x, [1, 1, 1], g.black > 0, black && g.black > 0); return; }
   if (myX()) return;
   movable = g.pawns.map((p, i) => i).filter(i => mayMove(g.pawns[i]) && pawnMoves(i).size);
@@ -151,12 +152,13 @@ function render() {
   if (!over) g.log.forEach((l, i) => { if (SURFACE.includes(i + 1)) ghost = l[1] || ghost; });
   const pieces = g.pawns.map((p, i) => ({key: i, at: p[1], colour: colourOf(p), text: p[0] ? (seat(p[0]) || [, "?"])[1][0].toUpperCase() : "P", faded: g.turn === "d" && p[3]}));
   if (g.x) pieces.push({key: "x", at: g.x, colour: "#f4f7f7", text: "X"});
-  Map2D.show({pieces, targets: [...targets], ghost: ghost === g.x ? 0 : ghost, sel: g.turn === "d" ? sel : g.x && g.turn === "x" ? "x" : null, trail: over ? [g.x0, ...g.log.map(l => l[1])] : null});
+  Map2D.show({pieces, targets: [...targets], ghost: ghost === g.x ? 0 : ghost, sel: g.turn === "d" ? sel : g.x && g.turn === "x" ? "x" : null, trail: over && g.x0 ? [g.x0, ...g.log.map(l => l[1])] : null});
 
   const mine = targets.size > 0, waiting = g.pawns.filter((p, i) => !p[3] && pawnMoves(i).size);
   const names = [...new Set(waiting.map(p => p[0] ? (seat(p[0]) || [, "?"])[1] : "the police"))];
   let head, sub = "";
   if (over) { head = g.winner === "x" ? (myX() ? "You got away" : "Mr. X got away") : myX() ? "You were caught" : "Mr. X is caught"; sub = g.why; }
+  else if (g.turn === "check") { head = "Checking Mr. X\u2019s route"; sub = x && !x[3] ? `${xName} is offline. The game waits.` : ""; }
   else if (g.turn === "x") {
     head = myX() ? (g.second ? "Your second move" : "Your move, Mr. X") : "Mr. X is moving";
     const k = g.log.length + 1, next = SURFACE.find(r => r >= k);
@@ -214,6 +216,7 @@ function render() {
 
   if (turn !== lastTurn && mine) Map2D.focus(g.turn === "x" ? g.x : g.pawns[sel][1]);
   if (!lastTurn && !mine) Map2D.focus(g.x || (g.pawns.find(p => p[0] === me) || g.pawns[0])[1]);
+  $("leave").textContent = ONLINE && host ? "End game for everyone" : "Leave game";
   if (over && lastTurn !== turn) { Map2D.fit(); $("panel").scrollTop = 0; }
   lastTurn = turn;
 }
@@ -228,19 +231,19 @@ function home() {
   part("card", "home" + homeNote, () => {
     let colour = store.get("colour") || "red";
     const name = h("input", {type: "text", maxLength: 16, value: store.get("name") || "", autocomplete: "nickname"});
-    const code = h("input", {type: "text", maxLength: 4, value: location.hash.slice(1, 5).toUpperCase(), placeholder: "ABCD", autocapitalize: "characters", autocomplete: "off", "aria-label": "Game code"});
+    const code = h("input", {type: "text", maxLength: CODE, value: location.hash.slice(1, CODE + 1).toUpperCase(), placeholder: "ABCDEF".slice(0, CODE), autocapitalize: "characters", autocomplete: "off", "aria-label": "Game code"});
     const pub = h("input", {type: "checkbox", checked: true});
     const go = (t, extra) => {
       if (t !== "watch" && !name.value.trim()) { name.focus(); return toast("Please enter your name."); }
       store.set("name", name.value.trim()); store.set("colour", colour); homeNote = ""; joining = true;
       send({t, name: name.value, colour, ...extra});
     };
-    const join = t => code.value.trim().length === 4 ? go(t, {code: code.value.trim()}) : (code.focus(), toast("Enter the four-letter code."));
+    const join = t => code.value.trim().length === CODE ? go(t, {code: code.value.trim()}) : (code.focus(), toast(`Enter the ${CODE === 6 ? "six" : "four"}-letter code.`));
     code.onkeydown = e => { if (e.key === "Enter") join("join"); };
-    const invited = code.value.length === 4;
+    const invited = code.value.length === CODE;
     const list = h("div", {id: "tables"});
     const load = async () => {
-      if (document.hidden) return;
+      if (document.hidden || ONLINE) return;
       try {
         const t = await (await fetch("tables")).json();
         list.replaceChildren(...t.map(([c, host, n]) => h("div", {className: "who seat"}, h("span", {className: "n"}, `${host}\u2019s game`), h("small", {}, `${n} of 6`), h("button", {onclick: () => go("join", {code: c})}, "Join"))));
@@ -253,7 +256,7 @@ function home() {
       h("label", {}, "Your name", name),
       swatches(colour, [], (c, b) => { colour = c; for (const o of b.parentNode.children) o.setAttribute("aria-pressed", o === b); }),
       h("div", {className: "row"}, code, h("button", {className: invited ? "go" : "", onclick: () => join("join")}, "Join"), h("button", {onclick: () => join("watch")}, "Watch")),
-      h("div", {className: "row"}, create, h("label", {className: "check"}, pub, "List it for others")),
+      h("div", {className: "row"}, create, !ONLINE && h("label", {className: "check"}, pub, "List it for others")),
       list,
     ];
   });
@@ -276,6 +279,7 @@ function lobby() {
       h("div", {}, ...rows),
       mine && swatches(mine[2], S.seats.map(s => s[2]), c => send({t: "colour", c})),
       h("p", {}, `${S.wantx ? "" : "Mr. X is drawn at random. "}${det === 1 ? "The detective runs two pieces and shares 22 taxi, 16 bus and 8 underground tickets." : "Each detective gets 11 taxi, 8 bus and 4 underground tickets."}${police ? ` ${police} police ${police > 1 ? "pieces help" : "piece helps"} out.` : ""} Mr. X gets 5 black tickets and ${det === 5 ? 3 : 2} double moves.`),
+      ONLINE && host && h("p", {}, "The game runs in this tab. Keep it open and in front until you finish."),
       h("div", {className: "row"}, host ? h("button", {className: "go", disabled: online < 2, onclick: () => send({t: "start"})}, online < 2 ? "Waiting for players" : "Start the game") : h("p", {className: "grow"}, me ? "Waiting for the host to start." : "You are watching."), h("button", {onclick: () => { send({t: "leave"}); quit(); }}, "Leave")),
     ];
   });
