@@ -8,6 +8,7 @@ from engine import Game, Illegal
 
 COLOURS = ("red", "blue", "green", "yellow", "violet", "orange")
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+REACTIONS = 6
 MAX_ROOMS = 5000
 IDLE_SECONDS = 3 * 3600   # nobody did anything for this long: the table closes
 
@@ -67,7 +68,7 @@ class Client:
 
 
 class Seat:
-    __slots__ = ("id", "token", "name", "colour", "client", "left")
+    __slots__ = ("id", "token", "name", "colour", "client", "left", "said")
 
     def __init__(self, id_, name, colour):
         self.id = id_
@@ -75,6 +76,7 @@ class Seat:
         self.name = name
         self.colour = colour
         self.client = None
+        self.said = 0.0     # when this player last sent a reaction
         self.left = False   # left on purpose, not just disconnected
 
 
@@ -230,6 +232,14 @@ class Room:
                 return
             self.game = None
             self.want_x = 0
+        elif kind == "say":
+            now = time.monotonic()
+            if game and type(m.get("e")) is int and 0 <= m["e"] < REACTIONS and now - seat.said > .7:
+                seat.said = now
+                note = frame({"t": "say", "id": seat.id, "e": m["e"]})
+                for c in [s.client for s in self.seats if s.client] + list(self.watchers):
+                    c.push(note)
+            return
         else:
             return
         self.broadcast()

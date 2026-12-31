@@ -4,22 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0d171c">
+<meta name="theme-color" content="#0b1026">
 <title>Scotland Yard</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f2b93b'/%3E%3Cpath d='M10 9l12 14M22 9L10 23' stroke='%230d171c' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
-<style>/*INCLUDE style.css*/</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffc65c'/%3E%3Cpath d='M10 9l12 14M22 9L10 23' stroke='%230b1026' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>/*INCLUDE font.css*/
+/*INCLUDE style.css*/</style>
 </head>
-<body>
+<body data-view="home">
+<div id="sky" aria-hidden="true"><i class="moon"></i><i class="beam"></i><i class="beam two"></i></div>
 <main id="map" aria-label="Map of London with 199 stations">
   <canvas id="base"></canvas><canvas id="over"></canvas>
+  <div id="ribbon" aria-live="polite"></div>
+  <div id="stamp" aria-hidden="true"></div>
+  <div id="tip" hidden></div>
   <div id="zoom">
     <button id="zin" aria-label="Zoom in">+</button>
     <button id="zout" aria-label="Zoom out">&minus;</button>
     <button id="zfit" aria-label="Show the whole map">Fit</button>
+    <button id="clue" aria-pressed="false" aria-label="Show where Mr. X can be" title="Show where Mr. X can be"></button>
+    <button id="snd" aria-pressed="true" aria-label="Sound" title="Sound"></button>
   </div>
+  <div id="says" hidden></div>
   <div id="legend" aria-hidden="true"><span class="k t">Taxi</span><span class="k b">Bus</span><span class="k u">Underground</span><span class="k w">Ferry</span></div>
   <div id="pick" hidden></div>
 </main>
+<div id="fog" aria-hidden="true"><i></i><i></i></div>
 <aside id="panel" hidden>
   <header id="status" aria-live="polite"></header>
   <section id="act"></section>
@@ -27,10 +36,13 @@
   <section id="team"></section>
   <footer id="foot"><button id="leave" class="quiet">Leave game</button><span id="net"></span></footer>
 </aside>
-<div id="veil"><div id="card"></div></div>
+<div id="veil"><div id="hero"><div id="cast" aria-hidden="true"></div><h1>Scotland Yard</h1><p>One of you vanishes into London. Everyone else hunts them down.</p></div><div id="card"></div></div>
 <div id="toast" role="alert"></div>
 <script>/*BOARD*/
+/*INCLUDE city.js*/
+/*INCLUDE cast.js*/
 /*INCLUDE map.js*/
+/*INCLUDE sound.js*/
 /*ONLINE*/
 /*INCLUDE app.js*/</script>
 </body>

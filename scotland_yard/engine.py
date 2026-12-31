@@ -52,6 +52,7 @@ class Game:
         self.black = 5
         self.double = 3 if n == 5 else 2
         self.log = []          # [ticket, station, part of a double move]
+        self.busy = []         # where the pursuers stood at each of those moves
         self.round = 1
         self.turn = "x"        # "x", "d" or "over"
         self.second = False    # Mr. X still owes the second half of a double
@@ -104,6 +105,7 @@ class Game:
             self.double -= 1
         self.x_pos = to
         self.log.append((ticket, to, bool(double or self.second)))
+        self.busy.append([p.pos for p in self.pawns])
         if double and self.x_can_move():
             self.second = True
             return
@@ -172,6 +174,7 @@ class Game:
             "second": self.second,
             "pawns": [[p.seat, p.pos, p.wallet, int(p.moved)] for p in self.pawns],
             "wallets": self.wallets,
+            "busy": self.busy,
             "log": [
                 [k, at if open_ or i in SURFACE else 0, int(d)]
                 for i, (k, at, d) in enumerate(self.log, 1)

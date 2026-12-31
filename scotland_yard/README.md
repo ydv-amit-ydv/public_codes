@@ -17,7 +17,7 @@ the same network. By hand: `pip install -r requirements.txt && python server.py`
 1. Enter your name, pick a colour and create a game. Others join with the four-letter
    code, the invite link, or the list of open games on the first page.
 2. The host chooses who is Mr. X, or leaves it to chance, and starts.
-3. Tap a ringed station to move, or use the buttons in the side panel. The ring colour
+3. Tap a glowing station to move, or use the buttons in the side panel. The ring colour
    is the ticket it costs.
 
 The server deals the start stations and tickets, checks every move, and keeps
@@ -38,6 +38,11 @@ If somebody loses their connection the page reconnects and gives them their seat
 Meanwhile the other detectives can move that player's piece. A table closes when every
 player has left, or after 3 hours in which nobody did anything. Games live in memory, so
 stopping the server ends them.
+
+On the map: point at (or tap) a station to see its lines, press the eye to light up every
+station where Mr. X can be going by the travel log, and use the note to switch the sounds
+off. With several people in a game, the faces send a quick reaction. When the game is over, "Replay the
+chase" runs through every move, and the slider jumps to any of them.
 
 ## Against the computer
 
@@ -83,7 +88,7 @@ Measured on a 4-core Linux machine, server and players on the same machine:
 
 | | |
 |---|---|
-| Page | one request, about 29 KB, map visible in under 50 ms |
+| Page | one request, about 60 KB with artwork, sounds and typeface; first picture after about 0.1 s, the city fades in right after |
 | A move reaching every player | 0.2 to 0.3 ms median, under 1 ms for 99 % |
 | Load tested | 300 games with 1200 players at once, about 11 % of one core |
 
@@ -91,7 +96,9 @@ Over a real network, add its delay. Your own move is drawn immediately, before t
 server answers. Check it yourself with `python tests/bench.py` against a running server.
 
 Where that comes from: one WebSocket per player, board tables prepared at start, each
-update encoded once and shared, and a map that is only repainted when something changes.
+update encoded once and shared, and streets that are
+only repainted when the view changes. Traffic and water take well under 1 ms of script per
+frame and stop 40 seconds after the last touch.
 
 Run one server process. The games are in its memory, so several workers would not see
 each other's tables.
@@ -102,11 +109,14 @@ each other's tables.
 - `rooms.py`: lobby, seats, and who gets sent what
 - `server.py`: Flask and the WebSocket
 - `board.py`, `data/`: the 199 stations and their links
-- `web/`: the page (`bots.js`: the computer players; `line.js`, `relay.js`: the online version only)
+- `web/`: the page (`city.js`: London at night, `map.js`: lines, pieces and effects, `cast.js`: characters and
+  tickets, `sound.js`: sounds, `bots.js`: the computer players; `line.js`, `relay.js`: the online version only)
 - `page.py`: folds `web/` into one file; writes `online/index.html`
 - `tests/`: `python -m pytest tests` (needs pytest) and the speed check
 
 Station positions and links come from
 [AlexElvers/scotland-yard-data](https://github.com/AlexElvers/scotland-yard-data).
-The map is drawn from that data; no artwork from the board game is used. This is an
+The map is drawn from that data; no artwork from the board game is used. The city, the characters
+and the sounds are all made in code. The headings use a renamed subset of Hammersmith One by Sorkin Type Co
+(SIL Open Font License 1.1). This is an
 unofficial fan project, not connected with Ravensburger.

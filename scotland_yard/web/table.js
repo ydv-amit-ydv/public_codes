@@ -112,7 +112,7 @@ const Table = (() => {
     clientOf(id) { for (const [c, s] of this.clients) if (s === id) return c; return null; }
     state() {
       let g = null;
-      if (this.g) { const {busy, end, ...open} = this.g; g = open; }
+      if (this.g) { const {end, ...open} = this.g; g = open; }
       // Everybody gets the very same message: it holds no secrets.
       return JSON.parse(JSON.stringify({t: "s", v: this.v, code: this.code, host: this.boss, wantx: this.wantx, g,
         seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) || s.bot ? 1 : 0, s.bot || "", s.left || 0]), solo: this.solo ? 1 : 0}));
@@ -216,6 +216,10 @@ const Table = (() => {
       }
       if (m.t === "reveal" && g && s.id === g.xseat) { reveal(g, m); return true; }
       if (m.t === "stuck" && g && s.id === g.xseat && g.second) { detectivesTurn(g); return true; }
+      if (m.t === "say") {                     // a reaction, shown once and forgotten
+        if (g && Number.isInteger(m.e) && m.e >= 0 && m.e < 6 && !(Date.now() - s.said < 700)) { s.said = Date.now(); for (const q of this.clients.keys()) q.push({t: "say", id: s.id, e: m.e}); }
+        return false;
+      }
       if (m.t === "again" && g && g.turn === "over") {
         this.g = null;
         if (this.solo) this.begin(); else this.wantx = 0;
