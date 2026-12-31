@@ -151,6 +151,10 @@ class Game:
         if not self.x_can_move():
             self._end("d", f"Mr. X is surrounded at station {self.x_pos}.")
 
+    def give_up(self):
+        if self.turn != "over":
+            self._end("d", "Mr. X left the game.")
+
     def _end(self, winner, why):
         self.turn, self.winner, self.why = "over", winner, why
 

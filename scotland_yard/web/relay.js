@@ -146,7 +146,9 @@ const Relay = (() => {
     const direct = (g, msg) => g.c.publish(base + "/g/" + g.id, JSON.stringify(msg));
     const drop = g => { if (!guests.has(g.id)) return; guests.delete(g.id); try { g.seat && g.seat.close(); } catch (e) {} };
     const onMessage = c => (topic, text) => {
-      if (stopped || topic !== base + "/h") return;
+      if (stopped) return;
+      if (topic === base + "/host") { try { o.onBeacon(JSON.parse(text)); } catch (err) {} return; }
+      if (held || topic !== base + "/h") return;
       let e; try { e = JSON.parse(text); } catch (err) { return; }
       if (!e || typeof e.g !== "string" || e.g.length > 16) return;
       let g = guests.get(e.g);
@@ -162,9 +164,16 @@ const Relay = (() => {
       if (e.p) { direct(g, { _r: 1 }); return; }
       if (e.m && typeof e.m === "object") g.seat.message(e.m);
     };
-    const state = () => o.onState && o.onState(clients.some(c => c.up));
+    // Two tabs may each believe they run the lobby, after one was asleep. They hear
+    // each other on /host, and one gives way (online.js). `held` = listen, don't answer.
+    let held = false, holding = 0, downSince = 1;
+    const state = () => {
+      const up = clients.some(c => c.up);
+      if (!up) { downSince = downSince || Date.now(); return; }
+      if (downSince) { const away = Date.now() - downSince; downSince = 0; o.onUp && o.onUp(away); }
+    };
     const clients = URLS.map(u => { const c = new Client(u, null, () => state(), o.line); c.onMessage = onMessage(c); return c; });
-    const listen = () => { base = topicFor(); clients.forEach(c => c.subscribe(base + "/h")); };
+    const listen = () => { base = topicFor(); clients.forEach(c => { c.subscribe(base + "/h"); c.subscribe(base + "/host"); }); };
     listen();
     // a player who has gone quiet (closed the tab, lost the network) leaves their seat; the game keeps it for a while
     let swept = Date.now();
@@ -174,6 +183,9 @@ const Relay = (() => {
       guests.forEach(g => { if (now - g.last > 75000) drop(g); }); }, 5000);
     return {
       get up() { return clients.some(c => c.up); },
+      get held() { return held; },
+      hold: ms => { held = true; clearTimeout(holding); holding = setTimeout(() => { held = false; }, ms); },
+      beacon: m => clients.forEach(c => { if (c.up) c.publish(base + "/host", JSON.stringify(m)); }),
       retopic: () => { guests.forEach(drop); listen(); },     // the code changed before anyone joined
       check: () => clients.forEach(c => c.check(3000)),
       close: () => { stopped = true; clearInterval(sweep); guests.forEach(drop); clients.forEach(c => c.close()); },
@@ -198,6 +210,7 @@ const Relay = (() => {
         setTimeout(() => clients.forEach(c => c.close()), 200);
         o.closed && o.closed();
       },
+      get up() { return clients.some(c => c.up); },
       quiet: () => finish(),                     // the other route won: go away without telling the page
     };
     clients.forEach(c => {

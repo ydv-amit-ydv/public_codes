@@ -14,6 +14,7 @@ import hashlib
 import json
 import socket
 import threading
+import time
 import webbrowser
 
 from flask import Flask, Response, jsonify, request
@@ -93,6 +94,13 @@ def main():
     a = p.parse_args()
     server = WSGIServer((a.host, a.port), app, log=None, handler_class=Handler)
     server.start()
+
+    def tidy():
+        while True:
+            time.sleep(60)
+            rooms.sweep()
+
+    threading.Thread(target=tidy, daemon=True).start()
     print(f"\n  Scotland Yard is running\n\n  On this computer:  http://127.0.0.1:{a.port}")
     lan = lan_address() if a.host == "0.0.0.0" else None
     if lan:

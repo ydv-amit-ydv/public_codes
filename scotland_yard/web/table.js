@@ -96,19 +96,26 @@ const Table = (() => {
   class Room {
     constructor(saved) {
       Object.assign(this, saved);
+      this.uid = this.uid || word(8); this.epoch = this.epoch || 1;   // which lobby, and how often it changed hands
+      this.active = this.active || Date.now();                         // when a person last did something
+      this.local = null;               // the client of the tab that runs this
       this.v = Date.now();             // goes up with every change, also across a reload
       this.clients = new Map();        // client -> seat id, 0 = watching
       this.onChange = () => {};
     }
-    save() { return {code: this.code, seats: this.seats, next: this.next, wantx: this.wantx, g: this.g, solo: this.solo, botx: this.botx}; }
+    save() { return {code: this.code, seats: this.seats, next: this.next, wantx: this.wantx, g: this.g, solo: this.solo, botx: this.botx, uid: this.uid, epoch: this.epoch, active: this.active}; }
+    /** The player whose tab runs the lobby. */
+    get boss() { return this.local ? this.clients.get(this.local) || 0 : 1; }
+    /** The next in line: gets a copy of the table, and runs it if this tab goes away. */
+    deputy() { const s = this.seats.find(s => !s.bot && s.id !== this.boss && this.clientOf(s.id)); return s ? this.clientOf(s.id) : null; }
     seat(id) { return this.seats.find(s => s.id === id); }
     clientOf(id) { for (const [c, s] of this.clients) if (s === id) return c; return null; }
     state() {
       let g = null;
       if (this.g) { const {busy, end, ...open} = this.g; g = open; }
       // Everybody gets the very same message: it holds no secrets.
-      return JSON.parse(JSON.stringify({t: "s", v: this.v, code: this.code, host: 1, wantx: this.wantx, g,
-        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) || s.bot ? 1 : 0, s.bot || ""]), solo: this.solo ? 1 : 0}));
+      return JSON.parse(JSON.stringify({t: "s", v: this.v, code: this.code, host: this.boss, wantx: this.wantx, g,
+        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) || s.bot ? 1 : 0, s.bot || "", s.left || 0]), solo: this.solo ? 1 : 0}));
     }
     broadcast() {
       if (this.quiet) return;
@@ -116,11 +123,13 @@ const Table = (() => {
       const msg = this.state();
       for (const c of this.clients.keys()) c.push(msg);
       this.onChange(this);
+      const d = !this.solo && this.local && this.deputy();
+      if (d) d.push({t: "backup", table: JSON.parse(JSON.stringify(this.save()))});
     }
     attach(c, seat) {
       const old = this.clientOf(seat.id);
       if (old && old !== c) { this.clients.delete(old); old.push({t: "bye"}); }
-      this.clients.set(c, seat.id);
+      this.clients.set(c, seat.id); delete seat.left;
       c.push({t: "you", id: seat.id, token: seat.token, code: this.code, solo: this.solo ? 1 : 0});
       this.broadcast();
     }
@@ -128,13 +137,20 @@ const Table = (() => {
       const id = this.clients.get(c);
       if (id === undefined) return;
       this.clients.delete(c);
-      if (leaving && id && !this.g) this.remove(id);
+      if (leaving && id) {
+        if (!this.g) this.remove(id);
+        else {
+          this.seat(id).left = 1;
+          if (id === this.g.xseat && this.g.turn !== "over") Object.assign(this.g, {turn: "over", winner: "d", why: "Mr. X left the game.", x: 0, x0: 0});
+        }
+      }
       this.broadcast();
     }
     remove(id) { this.seats = this.seats.filter(s => s.id !== id); if (this.wantx === id) this.wantx = 0; }
     dropAbsent() { for (const s of [...this.seats]) if (!s.bot && !this.clientOf(s.id)) this.remove(s.id); }
     handle(c, m) {
       if (!m || typeof m !== "object") return;
+      if (m.t !== "ping" && m.t !== "sync" && m.t !== "resume" && !c.bot || m.a) this.active = Date.now();
       if (m.t === "ping") return c.push({t: "pong", v: this.v});
       if (m.t === "sync") return this.clients.has(c) && c.push({...this.state(), sync: 1});
       try {
@@ -153,6 +169,8 @@ const Table = (() => {
       }
     }
     join(c, m) {
+      const here = this.seat(this.clients.get(c));
+      if (here) return this.attach(c, here);     // asked twice
       let name = String(m.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 16);
       if (!name) no("Please enter your name.");
       // In a running game, the name of a player who dropped out gets that seat back.
@@ -187,7 +205,7 @@ const Table = (() => {
         token: word(16), bot: ["easy", "hard"].includes(level) ? level : "normal", colour: COLOURS.find(q => !colours.includes(q))});
     }
     act(s, m) {
-      const g = this.g, host = s.id === 1;
+      const g = this.g, host = s.id === this.boss;
       if (m.t === "mv") {
         if (!g) no("The game has not started.");
         if (s.id === g.xseat) { xMove(g, m); return true; }

@@ -96,6 +96,37 @@ def test_ownership_and_reconnect(table):
     assert soft.do(t="resume", code=you["code"], token=mine["token"], soft=1)[0]["t"] == "gone"
 
 
+def test_table_closes_when_all_left_or_idle(table, monkeypatch):
+    rooms, (a, b, c), you = table
+    start([a])
+    rooms.gone(c)                             # lost connection: still a player
+    a.do(t="leave")
+    assert b.s["g"]["why"] == "Mr. X left the game." and b.s["host"] == 2
+    b.do(t="leave")
+    assert you["code"] in rooms.by_code       # c may still come back
+    room = rooms.by_code[you["code"]]
+    d = Tab(rooms)
+    d.do(t="watch", code=you["code"])
+    room.touched -= 3 * 3600 - 60
+    rooms.sweep()
+    assert you["code"] in rooms.by_code
+    d.do(t="ping")                            # an open page alone is not activity
+    room.touched -= 120
+    d.queue.clear()
+    rooms.sweep()
+    assert you["code"] not in rooms.by_code
+    assert body(d.queue[0]) == {"t": "gone", "why": "idle"}
+
+
+def test_table_closes_at_once_when_the_last_player_leaves(table):
+    rooms, tabs, you = table
+    start(tabs)
+    for t in tabs:
+        assert you["code"] in rooms.by_code
+        t.do(t="leave")
+    assert you["code"] not in rooms.by_code
+
+
 @pytest.mark.parametrize("m", [
     {}, {"t": None}, {"t": "mv"}, {"t": "mv", "to": "5", "k": []}, {"t": "mv", "to": 1, "k": "t", "p": 99},
     {"t": "colour", "c": {}}, {"t": "wantx", "id": []}, {"t": "join"}, {"t": "create", "name": None},

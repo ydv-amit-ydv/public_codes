@@ -59,8 +59,9 @@ function connect() {
     else if (m.t === "err") { busy = false; toast(m.m); if (!S) { delete seen.card; render(); } }
     else if (m.t === "gone") {
       if (ONLINE && !session && !joining) return store.set("seat", null);   // an old seat nobody answers for; leave the form alone
-      if (session) homeNote = ONLINE ? "That lobby was closed by its creator." : "That game is no longer on the server.";
-      else if (joining) homeNote = ONLINE ? "No open lobby has that name. Check the spelling, and that its creator still has the page open." : "No game has that code. Check it and try again.";
+      if (m.why === "idle") homeNote = "The lobby closed after 3 hours with nobody playing.";
+      else if (session) homeNote = ONLINE ? "That lobby has closed." : "That game is no longer on the server.";
+      else if (joining) homeNote = ONLINE ? "No open lobby has that name. Check the spelling." : "No game has that code. Check it and try again.";
       quit();
     }
     else if (m.t === "bye") { ws.onclose = null; ws.close(); S = null; $("panel").hidden = true; $("veil").hidden = false; part("card", "bye", () => [h("h1", {}, "Opened in another tab"), h("p", {}, "This game carries on there."), h("button", {className: "go", onclick: () => location.reload()}, "Play here instead")]); }
@@ -68,8 +69,11 @@ function connect() {
   };
   ws.onclose = () => { $("net").textContent = ONLINE ? "Looking for the host\u2026" : "Reconnecting\u2026"; busy = false; if (!S && session) back(); setTimeout(connect, Math.min(3000, 150 * 2 ** retry++)); };
 }
-function ping() { pinged = performance.now(); if (ws.readyState === 1) ws.send('{"t":"ping"}'); }
-setInterval(() => { if (!document.hidden) ping(); }, 15000);
+function ping() { pinged = performance.now(); if (ws.readyState === 1) ws.send(touched ? '{"t":"ping","a":1}' : '{"t":"ping"}'); touched = false; }
+// Looking around the map counts as being there, an open page alone does not.
+let touched = false;
+for (const e of ["pointerdown", "keydown", "wheel"]) addEventListener(e, () => { touched = true; }, {passive: true, capture: true});
+setInterval(() => { if (!document.hidden) ping(); }, ONLINE ? 4000 : 15000);   // online it also shows a missed update
 let joining = false, draft = "", pending = null;
 /** Shown while a seat we already hold is being picked up again. */
 function back() {
@@ -232,7 +236,7 @@ function render() {
     const rows = [who("#f4f7f7", `Mr. X: ${xName}${myX() ? " (you)" : x && x[4] ? " (bot)" : ""}`, tix([["x", g.black], ["2", g.double]]), x && x[3] ? "" : "off")];
     for (const s of S.seats) {
       const ps = g.pawns.filter(p => p[0] === s[0]);
-      if (ps.length) rows.push(who(COLOURS[s[2]], s[1] + (s[0] === me ? " (you)" : s[4] ? " (bot)" : s[3] ? "" : " (offline)"), tix(["t", "b", "u"].map((k, i) => [k, g.wallets[ps[0][2]][i]])), (s[3] ? "" : "off ") + (g.turn === "d" && ps.every(p => p[3]) ? "done" : "")));
+      if (ps.length) rows.push(who(COLOURS[s[2]], s[1] + (s[0] === me ? " (you)" : s[4] ? " (bot)" : s[3] ? "" : s[5] ? " (left)" : " (offline)"), tix(["t", "b", "u"].map((k, i) => [k, g.wallets[ps[0][2]][i]])), (s[3] ? "" : "off ") + (g.turn === "d" && ps.every(p => p[3]) ? "done" : "")));
     }
     const cops = g.pawns.filter(p => !p[0]);
     if (cops.length) rows.push(who("#cfd8dc", cops.length > 1 ? cops.length + " police" : "Police", h("small", {}, "no tickets needed"), g.turn === "d" && cops.every(p => p[3]) ? "done" : ""));
@@ -241,7 +245,6 @@ function render() {
 
   if (turn !== lastTurn && mine) Map2D.focus(g.turn === "x" ? g.x : g.pawns[sel][1]);
   if (!lastTurn && !mine) Map2D.focus(g.x || (g.pawns.find(p => p[0] === me) || g.pawns[0])[1]);
-  $("leave").textContent = ONLINE && host && !S.solo ? "End game for everyone" : "Leave game";
   if (over && lastTurn !== turn) { Map2D.fit(); $("panel").scrollTop = 0; }
   lastTurn = turn;
 }
@@ -337,7 +340,7 @@ function lobby() {
       ONLINE && host && S.seats.length < 6 && h("div", {className: "row"}, h("p", {className: "grow"}, "Add a bot"), ...LEVELS.map(l => h("button", {onclick: () => send({t: "addbot", level: l.toLowerCase()})}, l))),
       mine && swatches(mine[2], S.seats.map(s => s[2]), c => send({t: "colour", c})),
       h("p", {}, `${S.wantx ? "" : "Mr. X is drawn at random. "}${det === 1 ? "The detective runs two pieces and shares 22 taxi, 16 bus and 8 underground tickets." : "Each detective gets 11 taxi, 8 bus and 4 underground tickets."}${police ? ` ${police} police ${police > 1 ? "pieces help" : "piece helps"} out.` : ""} Mr. X gets 5 black tickets and ${det === 5 ? 3 : 2} double moves.`),
-      ONLINE && host && h("p", {}, "The game runs in this tab. Keep it open and in front until you finish."),
+      ONLINE && host && h("p", {}, "The game runs in your tab. If you leave, another player\u2019s takes over."),
       h("div", {className: "row"}, host ? h("button", {className: "go", disabled: online < 2, onclick: () => send({t: "start"})}, online < 2 ? "Waiting for players" : "Start the game") : h("p", {className: "grow"}, me ? "Waiting for the host to start." : "You are watching."), h("button", {onclick: () => { leave(); }}, "Leave")),
     ];
   });

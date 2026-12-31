@@ -9,7 +9,7 @@ from engine import Game, Illegal
 COLOURS = ("red", "blue", "green", "yellow", "violet", "orange")
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 MAX_ROOMS = 5000
-IDLE_SECONDS = 12 * 3600   # an abandoned table is kept this long
+IDLE_SECONDS = 3 * 3600   # nobody did anything for this long: the table closes
 
 
 def frame(obj):
@@ -67,7 +67,7 @@ class Client:
 
 
 class Seat:
-    __slots__ = ("id", "token", "name", "colour", "client")
+    __slots__ = ("id", "token", "name", "colour", "client", "left")
 
     def __init__(self, id_, name, colour):
         self.id = id_
@@ -75,6 +75,7 @@ class Seat:
         self.name = name
         self.colour = colour
         self.client = None
+        self.left = False   # left on purpose, not just disconnected
 
 
 class Room:
@@ -97,11 +98,10 @@ class Room:
         """The first player at the table who is connected."""
         return next((s for s in self.seats if s.client), None)
 
-    def is_empty(self):
-        return not self.watchers and not self.host()
+    def is_over(self):
+        return all(s.left for s in self.seats)
 
     def broadcast(self):
-        self.touched = time.monotonic()
         host = self.host()
         base = {
             "t": "s",
@@ -148,6 +148,7 @@ class Room:
             seat.client.push(frame({"t": "bye"}))
             seat.client.seat = seat.client.room = None
         seat.client, client.seat, client.room = client, seat, self
+        seat.left = False
         client.push(frame({"t": "you", "id": seat.id, "token": seat.token, "code": self.code}))
         self.broadcast()
 
@@ -164,6 +165,10 @@ class Room:
             seat.client = None
             if leaving and not self.game:
                 self.remove(seat)
+            elif leaving:
+                seat.left = True
+                if seat.id == self.game.x_seat:
+                    self.game.give_up()
         self.broadcast()
 
     def remove(self, seat):
@@ -247,8 +252,15 @@ class Rooms:
     def sweep(self):
         now = time.monotonic()
         for code, room in list(self.by_code.items()):
-            if room.is_empty() and now - room.touched > IDLE_SECONDS:
-                self.by_code.pop(code, None)
+            if now - room.touched > IDLE_SECONDS:
+                self.close(room, "idle")
+
+    def close(self, room, why=""):
+        self.by_code.pop(room.code, None)
+        with room.lock:
+            for c in [s.client for s in room.seats if s.client] + list(room.watchers):
+                c.room = c.seat = None
+                c.push(frame({"t": "gone", "why": why}))
 
     def open_tables(self):
         out = []
@@ -265,7 +277,11 @@ class Rooms:
         kind = m.get("t")
         if kind == "ping":
             client.push(PONG)
+            if m.get("a") and client.room:
+                client.room.touched = time.monotonic()
             return
+        if client.room:
+            client.room.touched = time.monotonic()
         try:
             if kind in ("create", "join", "resume", "watch"):
                 self._enter(client, kind, m)
@@ -315,6 +331,9 @@ class Rooms:
         if room:
             with room.lock:
                 room.detach(client, leaving)
+            # The last player has left: nobody can come back to this table.
+            if leaving and room.is_over():
+                self.close(room)
 
 
 PONG = frame({"t": "pong"})

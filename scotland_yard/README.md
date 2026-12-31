@@ -35,7 +35,8 @@ At the end everybody sees the whole route.
 | Detectives win | by landing on Mr. X, or leaving Mr. X no free station |
 
 If somebody loses their connection the page reconnects and gives them their seat back.
-Meanwhile the other detectives can move that player's piece. Games live in memory, so
+Meanwhile the other detectives can move that player's piece. A table closes when every
+player has left, or after 3 hours in which nobody did anything. Games live in memory, so
 stopping the server ends them.
 
 ## Against the computer
@@ -66,11 +67,15 @@ on easy, 8 on normal and 6 on hard (`tests/bots.test.js`).
 
 After changing anything in `web/`, refresh it with `python page.py`.
 
-**Long games.** The player who creates the game runs it in their own tab. It is saved in that
-browser after every move, so a reload, a crash or a closed tab only pauses the game until
-the page is opened again. Players keep trying to get back for as long as it takes, lost
-messages are asked for again, and the screen is kept on during play. Mr. X has to stay on
-one device, because only that browser knows the route.
+**How long a lobby lives.** Until every player has pressed Leave, or nobody has done
+anything for 3 hours. Bots do not count. Reloading, sleeping or losing the connection is
+not leaving, and players keep trying to get back.
+
+One player's tab runs the lobby. If that player leaves, the next player's tab takes over
+at once; if the tab just disappears, that takes about 25 seconds, and its player can
+come back later. This works as long as at least one other player was connected. Lost
+messages are asked for again, and the screen is kept on during play. Mr. X has to stay
+in one browser, because only that one knows the route; if Mr. X leaves, the detectives win.
 
 ## Speed
 
@@ -78,7 +83,7 @@ Measured on a 4-core Linux machine, server and players on the same machine:
 
 | | |
 |---|---|
-| Page | one request, about 28 KB, map visible in under 50 ms |
+| Page | one request, about 29 KB, map visible in under 50 ms |
 | A move reaching every player | 0.2 to 0.3 ms median, under 1 ms for 99 % |
 | Load tested | 300 games with 1200 players at once, about 11 % of one core |
 

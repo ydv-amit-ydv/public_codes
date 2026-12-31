@@ -503,7 +503,9 @@ const Relay = (() => {
     const direct = (g, msg) => g.c.publish(base + "/g/" + g.id, JSON.stringify(msg));
     const drop = g => { if (!guests.has(g.id)) return; guests.delete(g.id); try { g.seat && g.seat.close(); } catch (e) {} };
     const onMessage = c => (topic, text) => {
-      if (stopped || topic !== base + "/h") return;
+      if (stopped) return;
+      if (topic === base + "/host") { try { o.onBeacon(JSON.parse(text)); } catch (err) {} return; }
+      if (held || topic !== base + "/h") return;
       let e; try { e = JSON.parse(text); } catch (err) { return; }
       if (!e || typeof e.g !== "string" || e.g.length > 16) return;
       let g = guests.get(e.g);
@@ -519,9 +521,16 @@ const Relay = (() => {
       if (e.p) { direct(g, { _r: 1 }); return; }
       if (e.m && typeof e.m === "object") g.seat.message(e.m);
     };
-    const state = () => o.onState && o.onState(clients.some(c => c.up));
+    // Two tabs may each believe they run the lobby, after one was asleep. They hear
+    // each other on /host, and one gives way (online.js). `held` = listen, don't answer.
+    let held = false, holding = 0, downSince = 1;
+    const state = () => {
+      const up = clients.some(c => c.up);
+      if (!up) { downSince = downSince || Date.now(); return; }
+      if (downSince) { const away = Date.now() - downSince; downSince = 0; o.onUp && o.onUp(away); }
+    };
     const clients = URLS.map(u => { const c = new Client(u, null, () => state(), o.line); c.onMessage = onMessage(c); return c; });
-    const listen = () => { base = topicFor(); clients.forEach(c => c.subscribe(base + "/h")); };
+    const listen = () => { base = topicFor(); clients.forEach(c => { c.subscribe(base + "/h"); c.subscribe(base + "/host"); }); };
     listen();
     // a player who has gone quiet (closed the tab, lost the network) leaves their seat; the game keeps it for a while
     let swept = Date.now();
@@ -531,6 +540,9 @@ const Relay = (() => {
       guests.forEach(g => { if (now - g.last > 75000) drop(g); }); }, 5000);
     return {
       get up() { return clients.some(c => c.up); },
+      get held() { return held; },
+      hold: ms => { held = true; clearTimeout(holding); holding = setTimeout(() => { held = false; }, ms); },
+      beacon: m => clients.forEach(c => { if (c.up) c.publish(base + "/host", JSON.stringify(m)); }),
       retopic: () => { guests.forEach(drop); listen(); },     // the code changed before anyone joined
       check: () => clients.forEach(c => c.check(3000)),
       close: () => { stopped = true; clearInterval(sweep); guests.forEach(drop); clients.forEach(c => c.close()); },
@@ -555,6 +567,7 @@ const Relay = (() => {
         setTimeout(() => clients.forEach(c => c.close()), 200);
         o.closed && o.closed();
       },
+      get up() { return clients.some(c => c.up); },
       quiet: () => finish(),                     // the other route won: go away without telling the page
     };
     clients.forEach(c => {
@@ -706,19 +719,26 @@ const Table = (() => {
   class Room {
     constructor(saved) {
       Object.assign(this, saved);
+      this.uid = this.uid || word(8); this.epoch = this.epoch || 1;   // which lobby, and how often it changed hands
+      this.active = this.active || Date.now();                         // when a person last did something
+      this.local = null;               // the client of the tab that runs this
       this.v = Date.now();             // goes up with every change, also across a reload
       this.clients = new Map();        // client -> seat id, 0 = watching
       this.onChange = () => {};
     }
-    save() { return {code: this.code, seats: this.seats, next: this.next, wantx: this.wantx, g: this.g, solo: this.solo, botx: this.botx}; }
+    save() { return {code: this.code, seats: this.seats, next: this.next, wantx: this.wantx, g: this.g, solo: this.solo, botx: this.botx, uid: this.uid, epoch: this.epoch, active: this.active}; }
+    /** The player whose tab runs the lobby. */
+    get boss() { return this.local ? this.clients.get(this.local) || 0 : 1; }
+    /** The next in line: gets a copy of the table, and runs it if this tab goes away. */
+    deputy() { const s = this.seats.find(s => !s.bot && s.id !== this.boss && this.clientOf(s.id)); return s ? this.clientOf(s.id) : null; }
     seat(id) { return this.seats.find(s => s.id === id); }
     clientOf(id) { for (const [c, s] of this.clients) if (s === id) return c; return null; }
     state() {
       let g = null;
       if (this.g) { const {busy, end, ...open} = this.g; g = open; }
       // Everybody gets the very same message: it holds no secrets.
-      return JSON.parse(JSON.stringify({t: "s", v: this.v, code: this.code, host: 1, wantx: this.wantx, g,
-        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) || s.bot ? 1 : 0, s.bot || ""]), solo: this.solo ? 1 : 0}));
+      return JSON.parse(JSON.stringify({t: "s", v: this.v, code: this.code, host: this.boss, wantx: this.wantx, g,
+        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) || s.bot ? 1 : 0, s.bot || "", s.left || 0]), solo: this.solo ? 1 : 0}));
     }
     broadcast() {
       if (this.quiet) return;
@@ -726,11 +746,13 @@ const Table = (() => {
       const msg = this.state();
       for (const c of this.clients.keys()) c.push(msg);
       this.onChange(this);
+      const d = !this.solo && this.local && this.deputy();
+      if (d) d.push({t: "backup", table: JSON.parse(JSON.stringify(this.save()))});
     }
     attach(c, seat) {
       const old = this.clientOf(seat.id);
       if (old && old !== c) { this.clients.delete(old); old.push({t: "bye"}); }
-      this.clients.set(c, seat.id);
+      this.clients.set(c, seat.id); delete seat.left;
       c.push({t: "you", id: seat.id, token: seat.token, code: this.code, solo: this.solo ? 1 : 0});
       this.broadcast();
     }
@@ -738,13 +760,20 @@ const Table = (() => {
       const id = this.clients.get(c);
       if (id === undefined) return;
       this.clients.delete(c);
-      if (leaving && id && !this.g) this.remove(id);
+      if (leaving && id) {
+        if (!this.g) this.remove(id);
+        else {
+          this.seat(id).left = 1;
+          if (id === this.g.xseat && this.g.turn !== "over") Object.assign(this.g, {turn: "over", winner: "d", why: "Mr. X left the game.", x: 0, x0: 0});
+        }
+      }
       this.broadcast();
     }
     remove(id) { this.seats = this.seats.filter(s => s.id !== id); if (this.wantx === id) this.wantx = 0; }
     dropAbsent() { for (const s of [...this.seats]) if (!s.bot && !this.clientOf(s.id)) this.remove(s.id); }
     handle(c, m) {
       if (!m || typeof m !== "object") return;
+      if (m.t !== "ping" && m.t !== "sync" && m.t !== "resume" && !c.bot || m.a) this.active = Date.now();
       if (m.t === "ping") return c.push({t: "pong", v: this.v});
       if (m.t === "sync") return this.clients.has(c) && c.push({...this.state(), sync: 1});
       try {
@@ -763,6 +792,8 @@ const Table = (() => {
       }
     }
     join(c, m) {
+      const here = this.seat(this.clients.get(c));
+      if (here) return this.attach(c, here);     // asked twice
       let name = String(m.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 16);
       if (!name) no("Please enter your name.");
       // In a running game, the name of a player who dropped out gets that seat back.
@@ -797,7 +828,7 @@ const Table = (() => {
         token: word(16), bot: ["easy", "hard"].includes(level) ? level : "normal", colour: COLOURS.find(q => !colours.includes(q))});
     }
     act(s, m) {
-      const g = this.g, host = s.id === 1;
+      const g = this.g, host = s.id === this.boss;
       if (m.t === "mv") {
         if (!g) no("The game has not started.");
         if (s.id === g.xseat) { xMove(g, m); return true; }
@@ -1073,8 +1104,15 @@ class OnlineSocket {
     clearTimeout(this.timer);
     if (this.room) { this.bots.stop(); if (this.relay) this.relay.close(); this.room = this.relay = null; }
     if (this.free) { this.free(); this.free = null; }
-    clearTimeout(this.wait);
+    clearInterval(this.wait); clearInterval(this.beat); clearInterval(this.again); clearTimeout(this.heir);
     if (this.link) { const l = this.link; this.link = null; l.close(); }
+  }
+
+  /** This lobby is over for us: drop every copy kept in this browser. */
+  forget() {
+    const solo = this.room && this.room.solo;
+    if (this.room) this.room.onChange = () => {};      // and write no new ones
+    for (const k of solo ? ["sy-solo"] : ["sy-table", "sy-backup", "sy-seen"]) try { localStorage.removeItem(k); } catch {}
   }
 
   // ---- from the page
@@ -1085,16 +1123,21 @@ class OnlineSocket {
     if (m.t === "join" || m.t === "watch" || m.t === "resume") {
       let saved = null; try { saved = JSON.parse(localStorage.getItem(m.solo ? "sy-solo" : "sy-table")); } catch {}
       if (m.solo) return saved ? this.host(saved, m) : this.give({t: "gone"});
-      if (m.t === "resume" && saved && Line.same(saved.code) === Line.same(m.code)) return this.reopen(saved, m);
+      if (m.t === "resume" && saved && Line.same(saved.code) === Line.same(m.code)) return this.reopen(saved, m, true);
       return void this.guest(m);
     }
     if (m.t === "ping" && !this.room && !this.link) return;
+    if (m.t === "leave" && !(this.room && !this.room.solo)) this.forget();
     if (m.t === "leave" && this.room) {
-      // The game lives in this tab, so it ends for everybody.
-      for (const c of this.room.clients.keys()) if (c !== this.self) c.push({t: "gone"});
-      try { localStorage.removeItem(this.room.solo ? "sy-solo" : "sy-table"); } catch {}
-      if (this.room.solo) return void setTimeout(() => this.close());
-      this.self = null; setTimeout(() => this.drop(), 300); return;
+      const room = this.room;
+      if (room.solo) return void setTimeout(() => this.close());
+      room.handle(this.self, m); this.forget();
+      // The lobby goes on in the next player's tab. Without one it is over, unless
+      // somebody is just reconnecting: then their copy of the table takes over.
+      const heir = room.deputy();
+      if (heir) heir.push({t: "lead", table: room.save()});
+      else if (!room.seats.some(q => !q.bot && !q.left)) for (const c of room.clients.keys()) c.push({t: "gone"});
+      this.self = null; setTimeout(() => { if (this.room === room) this.drop(); }, 300); return;
     }
     if (m.t === "mv" && this.g && this.g.xseat === this.me) {
       const s = Secret.get(this.g);
@@ -1103,9 +1146,10 @@ class OnlineSocket {
     }
     this.pass(m);
     // No answer to a move: ask how things stand. Relays may lose a message.
-    if (m.t === "mv" || m.t === "start") { clearTimeout(this.wait); this.wait = setTimeout(() => this.pass({t: "sync"}), 3000); }
+    if (m.t === "mv" || m.t === "start") this.ask();
     if (m.t === "leave") this.drop();
   }
+  ask() { clearInterval(this.wait); this.wait = setInterval(() => this.pass({t: "sync"}), 1500); }
   pass(m) { if (this.room) this.room.handle(this.self, m); else if (this.link) this.link.send(m); }
 
   // ---- this tab runs the game
@@ -1132,20 +1176,42 @@ class OnlineSocket {
     if (taken) return this.give({t: "err", m: "A lobby with that name is already open. Enter it, or pick another name."});
     this.host(null, m);
   }
-  async reopen(saved, first) {
-    if (await this.claim(saved.code)) { if (this.readyState === 1) this.host(saved, first); }
+  async reopen(saved, first, unsure) {
+    if (Date.now() - saved.active > OnlineSocket.IDLE) { this.forget(); return this.give({t: "gone", why: "idle"}); }
+    if (await this.claim(saved.code)) { if (this.readyState === 1) this.host(saved, first, unsure); }
     else this.guest(first);
   }
-  async host(saved, first) {
+  /** Run the lobby from here on, from the copy the last host sent. */
+  takeOver(table) {
+    const first = {t: "resume", token: this.token, code: table.code};
+    this.drop(); this.fresh = true;
+    this.reopen({...table, epoch: table.epoch + 1}, first, false);
+  }
+  /** Another tab runs this lobby now, or holds another one with the same name. */
+  giveWay(same) {
+    this.forget();
+    if (same) return this.close();             // the page reconnects, as a player
+    this.drop(); this.give({t: "gone"});
+  }
+  async host(saved, first, unsure) {
     if (!saved) this.drop();
     const solo = saved && saved.solo, line = solo ? null : await Line.to((saved || first).code);
     if (this.readyState !== 1) return;
-    const room = this.room = new Table.Room(saved || {code: String(first.code).trim().replace(/\s+/g, " ").slice(0, 24), seats: [], next: 1, wantx: 0, g: null});
+    const me = String(Math.random()), room = this.room = new Table.Room(saved || {code: String(first.code).trim().replace(/\s+/g, " ").slice(0, 24), seats: [], next: 1, wantx: 0, g: null});
     const bots = this.bots = new Bots.Driver(room);
     room.onChange = r => { try { localStorage.setItem(r.solo ? "sy-solo" : "sy-table", JSON.stringify(r.save())); } catch {} bots.poke(); };
-    this.self = {push: m => { const copy = JSON.stringify(m); queueMicrotask(() => this.take(JSON.parse(copy))); }};
+    room.local = this.self = {push: m => { const copy = JSON.stringify(m); queueMicrotask(() => { if (this.room === room && !room.over) this.take(JSON.parse(copy)); }); }};
     if (solo) { if (first.t === "solo") room.startSolo(this.self, first); else room.handle(this.self, first); return; }
+    const say = () => this.relay.beacon({u: room.uid, e: room.epoch, id: me, held: this.relay.held});
     this.relay = Relay.host({
+      // Away long enough for somebody else to have taken over? Listen before answering.
+      onUp: away => { if (away > 10000 && away < 1e11 || unsure) this.relay.hold(1500); unsure = false; setTimeout(say); },
+      onBeacon: m => {
+        if (m.id === me || this.room !== room) return;
+        const same = m.u === room.uid;
+        const lose = same ? m.e > room.epoch || m.e === room.epoch && m.id > me : this.relay.held || !m.held && m.id > me;
+        if (lose) this.giveWay(same); else say();
+      },
       prefix: line.topic, code: () => "r", line,
       connect: o => {
         const c = {push: o.send};
@@ -1157,6 +1223,14 @@ class OnlineSocket {
       },
     });
     if (!saved) this.claim(room.code);
+    clearInterval(this.beat);
+    this.beat = setInterval(() => {
+      if (this.room !== room) return;
+      say();
+      if (Date.now() - room.active < OnlineSocket.IDLE || !this.relay.up || this.relay.held) return;
+      for (const c of room.clients.keys()) if (c !== this.self) c.push({t: "gone", why: "idle"});
+      room.over = true; this.forget(); this.give({t: "gone", why: "idle"}); setTimeout(() => { if (this.room === room) this.drop(); }, 300);
+    }, 10000);
     room.handle(this.self, first);
     setTimeout(() => { if (this.room === room && !this.relay.up) this.give({t: "err", m: "No relay answers. Others cannot join from here yet."}); }, 8000);
   }
@@ -1167,13 +1241,21 @@ class OnlineSocket {
     if (this.turn !== turn || this.readyState !== 1) return;
     const l = this.link = Relay.guest({
       prefix: line.topic, code: "r", line, first,
-      deliver: m => { clearTimeout(this.timer); if (this.link === l) this.take(m); },
+      deliver: m => { if (m.t === "you" || m.t === "err" || m.t === "gone") clearInterval(this.again); clearTimeout(this.timer); clearTimeout(this.heir); if (this.link === l) this.take(m); },
       closed: () => { if (this.link === l) { this.link = null; this.close(); } },
       onNoRelay: () => this.give({t: "err", m: "No relay answers on this network. Try another one."}),
     });
+    clearInterval(this.again);                 // no seat yet? ask again, the relay may have lost it
+    this.again = setInterval(() => { if (this.link === l) l.send(first); }, 3000);
     // Somebody who already has a seat keeps trying for as long as it takes: the
     // host's phone may be asleep. Everybody else hears soon that nobody answers.
-    const keep = first.t === "resume" && !first.soft;
+    const keep = first.t === "resume" && !first.soft, get = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+    if (keep && Date.now() - (get("sy-seen") || Infinity) > OnlineSocket.IDLE) { this.drop(); this.forget(); return this.give({t: "gone", why: "idle"}); }
+    // Next in line, and nobody answers although the relay does: the host is gone.
+    const copy = keep && get("sy-backup");
+    if (copy && Line.same(copy.code) === Line.same(first.code)) this.heir = setTimeout(() => {
+      if (this.link === l && l.up) { this.token = first.token; this.takeOver(copy); }
+    }, 5000);
     this.timer = setTimeout(() => {
       if (this.link !== l) return;
       if (keep) return this.close();
@@ -1183,17 +1265,26 @@ class OnlineSocket {
 
   // ---- to the page
   take(m) {
-    if (m.t === "you") this.me = m.id;
+    if (m.t === "backup") { try { localStorage.setItem("sy-backup", JSON.stringify(m.table)); } catch {} return; }
+    if (m.t === "lead") return this.takeOver(m.table);
+    if (m.t === "gone") { this.forget(); if (this.link) this.drop(); }
+    if (m.t === "you") { this.me = m.id; this.token = m.token; }
     else if (m.t === "err") this.fresh = true;
-    else if (m.t === "pong") { if (this.v && m.v !== this.v) this.pass({t: "sync"}); }
+    else if (m.t === "pong") {
+      try { if (localStorage.getItem("sy-seen")) localStorage.setItem("sy-seen", Date.now()); } catch {}
+      if (this.v && m.v !== this.v) this.pass({t: "sync"}); }
     else if (m.t === "s") {
-      clearTimeout(this.wait); this.v = m.v;
+      this.v = m.v;
+      try { localStorage.setItem("sy-seen", Date.now()); if (m.seats.find(q => q[0] === m.host) && this.link && !this.next(m)) localStorage.removeItem("sy-backup"); } catch {}
       if (m.sync) this.fresh = true;           // the full truth, asked for after our last move
       this.g = m.g;
-      if (m.g && this.me && m.g.xseat === this.me && m.g.turn !== "over" && !this.fill(m.g)) return;
+      if (m.g && this.me && m.g.xseat === this.me && m.g.turn !== "over" && !this.fill(m.g)) return;     // keep asking
+      clearInterval(this.wait);
     }
     this.give(m);
   }
+  /** Are we the next in line? Then our copy of the table counts. */
+  next(m) { const s = m.seats.find(q => !q[4] && q[3] && q[0] !== m.host); return !!s && s[0] === this.me; }
   /** The page is back in view: find out at once whether the connection still lives. */
   check() { if (this.relay && this.room) this.relay.check(); if (this.link) { this.link.check(); this.pass({t: "sync"}); } }
   /** Add what only Mr. X knows. False = an old state from before our last move. */
@@ -1216,9 +1307,12 @@ class OnlineSocket {
   }
   reveal(g, m) {
     const key = [g.id, g.round, g.turn, g.log.length, m.t].join();
-    if (this.sent !== key) { this.sent = key; queueMicrotask(() => this.pass(m)); }
+    if (this.sent === key && Date.now() - this.sentAt < 1200) return;
+    this.sent = key; this.sentAt = Date.now();
+    queueMicrotask(() => { this.pass(m); this.ask(); });         // the answer, or the lack of one, brings us back here
   }
 }
+OnlineSocket.IDLE = 3 * 3600e3;                // nobody did anything for this long: the lobby closes
 
 // Lobby, turns and panel. Legal moves are worked out here so a tap answers at
 // once; the server checks every move and has the last word.
@@ -1281,8 +1375,9 @@ function connect() {
     else if (m.t === "err") { busy = false; toast(m.m); if (!S) { delete seen.card; render(); } }
     else if (m.t === "gone") {
       if (ONLINE && !session && !joining) return store.set("seat", null);   // an old seat nobody answers for; leave the form alone
-      if (session) homeNote = ONLINE ? "That lobby was closed by its creator." : "That game is no longer on the server.";
-      else if (joining) homeNote = ONLINE ? "No open lobby has that name. Check the spelling, and that its creator still has the page open." : "No game has that code. Check it and try again.";
+      if (m.why === "idle") homeNote = "The lobby closed after 3 hours with nobody playing.";
+      else if (session) homeNote = ONLINE ? "That lobby has closed." : "That game is no longer on the server.";
+      else if (joining) homeNote = ONLINE ? "No open lobby has that name. Check the spelling." : "No game has that code. Check it and try again.";
       quit();
     }
     else if (m.t === "bye") { ws.onclose = null; ws.close(); S = null; $("panel").hidden = true; $("veil").hidden = false; part("card", "bye", () => [h("h1", {}, "Opened in another tab"), h("p", {}, "This game carries on there."), h("button", {className: "go", onclick: () => location.reload()}, "Play here instead")]); }
@@ -1290,8 +1385,11 @@ function connect() {
   };
   ws.onclose = () => { $("net").textContent = ONLINE ? "Looking for the host\u2026" : "Reconnecting\u2026"; busy = false; if (!S && session) back(); setTimeout(connect, Math.min(3000, 150 * 2 ** retry++)); };
 }
-function ping() { pinged = performance.now(); if (ws.readyState === 1) ws.send('{"t":"ping"}'); }
-setInterval(() => { if (!document.hidden) ping(); }, 15000);
+function ping() { pinged = performance.now(); if (ws.readyState === 1) ws.send(touched ? '{"t":"ping","a":1}' : '{"t":"ping"}'); touched = false; }
+// Looking around the map counts as being there, an open page alone does not.
+let touched = false;
+for (const e of ["pointerdown", "keydown", "wheel"]) addEventListener(e, () => { touched = true; }, {passive: true, capture: true});
+setInterval(() => { if (!document.hidden) ping(); }, ONLINE ? 4000 : 15000);   // online it also shows a missed update
 let joining = false, draft = "", pending = null;
 /** Shown while a seat we already hold is being picked up again. */
 function back() {
@@ -1454,7 +1552,7 @@ function render() {
     const rows = [who("#f4f7f7", `Mr. X: ${xName}${myX() ? " (you)" : x && x[4] ? " (bot)" : ""}`, tix([["x", g.black], ["2", g.double]]), x && x[3] ? "" : "off")];
     for (const s of S.seats) {
       const ps = g.pawns.filter(p => p[0] === s[0]);
-      if (ps.length) rows.push(who(COLOURS[s[2]], s[1] + (s[0] === me ? " (you)" : s[4] ? " (bot)" : s[3] ? "" : " (offline)"), tix(["t", "b", "u"].map((k, i) => [k, g.wallets[ps[0][2]][i]])), (s[3] ? "" : "off ") + (g.turn === "d" && ps.every(p => p[3]) ? "done" : "")));
+      if (ps.length) rows.push(who(COLOURS[s[2]], s[1] + (s[0] === me ? " (you)" : s[4] ? " (bot)" : s[3] ? "" : s[5] ? " (left)" : " (offline)"), tix(["t", "b", "u"].map((k, i) => [k, g.wallets[ps[0][2]][i]])), (s[3] ? "" : "off ") + (g.turn === "d" && ps.every(p => p[3]) ? "done" : "")));
     }
     const cops = g.pawns.filter(p => !p[0]);
     if (cops.length) rows.push(who("#cfd8dc", cops.length > 1 ? cops.length + " police" : "Police", h("small", {}, "no tickets needed"), g.turn === "d" && cops.every(p => p[3]) ? "done" : ""));
@@ -1463,7 +1561,6 @@ function render() {
 
   if (turn !== lastTurn && mine) Map2D.focus(g.turn === "x" ? g.x : g.pawns[sel][1]);
   if (!lastTurn && !mine) Map2D.focus(g.x || (g.pawns.find(p => p[0] === me) || g.pawns[0])[1]);
-  $("leave").textContent = ONLINE && host && !S.solo ? "End game for everyone" : "Leave game";
   if (over && lastTurn !== turn) { Map2D.fit(); $("panel").scrollTop = 0; }
   lastTurn = turn;
 }
@@ -1559,7 +1656,7 @@ function lobby() {
       ONLINE && host && S.seats.length < 6 && h("div", {className: "row"}, h("p", {className: "grow"}, "Add a bot"), ...LEVELS.map(l => h("button", {onclick: () => send({t: "addbot", level: l.toLowerCase()})}, l))),
       mine && swatches(mine[2], S.seats.map(s => s[2]), c => send({t: "colour", c})),
       h("p", {}, `${S.wantx ? "" : "Mr. X is drawn at random. "}${det === 1 ? "The detective runs two pieces and shares 22 taxi, 16 bus and 8 underground tickets." : "Each detective gets 11 taxi, 8 bus and 4 underground tickets."}${police ? ` ${police} police ${police > 1 ? "pieces help" : "piece helps"} out.` : ""} Mr. X gets 5 black tickets and ${det === 5 ? 3 : 2} double moves.`),
-      ONLINE && host && h("p", {}, "The game runs in this tab. Keep it open and in front until you finish."),
+      ONLINE && host && h("p", {}, "The game runs in your tab. If you leave, another player\u2019s takes over."),
       h("div", {className: "row"}, host ? h("button", {className: "go", disabled: online < 2, onclick: () => send({t: "start"})}, online < 2 ? "Waiting for players" : "Start the game") : h("p", {className: "grow"}, me ? "Waiting for the host to start." : "You are watching."), h("button", {onclick: () => { leave(); }}, "Leave")),
     ];
   });

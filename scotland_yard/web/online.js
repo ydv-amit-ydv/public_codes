@@ -31,8 +31,15 @@ class OnlineSocket {
     clearTimeout(this.timer);
     if (this.room) { this.bots.stop(); if (this.relay) this.relay.close(); this.room = this.relay = null; }
     if (this.free) { this.free(); this.free = null; }
-    clearTimeout(this.wait);
+    clearInterval(this.wait); clearInterval(this.beat); clearInterval(this.again); clearTimeout(this.heir);
     if (this.link) { const l = this.link; this.link = null; l.close(); }
+  }
+
+  /** This lobby is over for us: drop every copy kept in this browser. */
+  forget() {
+    const solo = this.room && this.room.solo;
+    if (this.room) this.room.onChange = () => {};      // and write no new ones
+    for (const k of solo ? ["sy-solo"] : ["sy-table", "sy-backup", "sy-seen"]) try { localStorage.removeItem(k); } catch {}
   }
 
   // ---- from the page
@@ -43,16 +50,21 @@ class OnlineSocket {
     if (m.t === "join" || m.t === "watch" || m.t === "resume") {
       let saved = null; try { saved = JSON.parse(localStorage.getItem(m.solo ? "sy-solo" : "sy-table")); } catch {}
       if (m.solo) return saved ? this.host(saved, m) : this.give({t: "gone"});
-      if (m.t === "resume" && saved && Line.same(saved.code) === Line.same(m.code)) return this.reopen(saved, m);
+      if (m.t === "resume" && saved && Line.same(saved.code) === Line.same(m.code)) return this.reopen(saved, m, true);
       return void this.guest(m);
     }
     if (m.t === "ping" && !this.room && !this.link) return;
+    if (m.t === "leave" && !(this.room && !this.room.solo)) this.forget();
     if (m.t === "leave" && this.room) {
-      // The game lives in this tab, so it ends for everybody.
-      for (const c of this.room.clients.keys()) if (c !== this.self) c.push({t: "gone"});
-      try { localStorage.removeItem(this.room.solo ? "sy-solo" : "sy-table"); } catch {}
-      if (this.room.solo) return void setTimeout(() => this.close());
-      this.self = null; setTimeout(() => this.drop(), 300); return;
+      const room = this.room;
+      if (room.solo) return void setTimeout(() => this.close());
+      room.handle(this.self, m); this.forget();
+      // The lobby goes on in the next player's tab. Without one it is over, unless
+      // somebody is just reconnecting: then their copy of the table takes over.
+      const heir = room.deputy();
+      if (heir) heir.push({t: "lead", table: room.save()});
+      else if (!room.seats.some(q => !q.bot && !q.left)) for (const c of room.clients.keys()) c.push({t: "gone"});
+      this.self = null; setTimeout(() => { if (this.room === room) this.drop(); }, 300); return;
     }
     if (m.t === "mv" && this.g && this.g.xseat === this.me) {
       const s = Secret.get(this.g);
@@ -61,9 +73,10 @@ class OnlineSocket {
     }
     this.pass(m);
     // No answer to a move: ask how things stand. Relays may lose a message.
-    if (m.t === "mv" || m.t === "start") { clearTimeout(this.wait); this.wait = setTimeout(() => this.pass({t: "sync"}), 3000); }
+    if (m.t === "mv" || m.t === "start") this.ask();
     if (m.t === "leave") this.drop();
   }
+  ask() { clearInterval(this.wait); this.wait = setInterval(() => this.pass({t: "sync"}), 1500); }
   pass(m) { if (this.room) this.room.handle(this.self, m); else if (this.link) this.link.send(m); }
 
   // ---- this tab runs the game
@@ -90,20 +103,42 @@ class OnlineSocket {
     if (taken) return this.give({t: "err", m: "A lobby with that name is already open. Enter it, or pick another name."});
     this.host(null, m);
   }
-  async reopen(saved, first) {
-    if (await this.claim(saved.code)) { if (this.readyState === 1) this.host(saved, first); }
+  async reopen(saved, first, unsure) {
+    if (Date.now() - saved.active > OnlineSocket.IDLE) { this.forget(); return this.give({t: "gone", why: "idle"}); }
+    if (await this.claim(saved.code)) { if (this.readyState === 1) this.host(saved, first, unsure); }
     else this.guest(first);
   }
-  async host(saved, first) {
+  /** Run the lobby from here on, from the copy the last host sent. */
+  takeOver(table) {
+    const first = {t: "resume", token: this.token, code: table.code};
+    this.drop(); this.fresh = true;
+    this.reopen({...table, epoch: table.epoch + 1}, first, false);
+  }
+  /** Another tab runs this lobby now, or holds another one with the same name. */
+  giveWay(same) {
+    this.forget();
+    if (same) return this.close();             // the page reconnects, as a player
+    this.drop(); this.give({t: "gone"});
+  }
+  async host(saved, first, unsure) {
     if (!saved) this.drop();
     const solo = saved && saved.solo, line = solo ? null : await Line.to((saved || first).code);
     if (this.readyState !== 1) return;
-    const room = this.room = new Table.Room(saved || {code: String(first.code).trim().replace(/\s+/g, " ").slice(0, 24), seats: [], next: 1, wantx: 0, g: null});
+    const me = String(Math.random()), room = this.room = new Table.Room(saved || {code: String(first.code).trim().replace(/\s+/g, " ").slice(0, 24), seats: [], next: 1, wantx: 0, g: null});
     const bots = this.bots = new Bots.Driver(room);
     room.onChange = r => { try { localStorage.setItem(r.solo ? "sy-solo" : "sy-table", JSON.stringify(r.save())); } catch {} bots.poke(); };
-    this.self = {push: m => { const copy = JSON.stringify(m); queueMicrotask(() => this.take(JSON.parse(copy))); }};
+    room.local = this.self = {push: m => { const copy = JSON.stringify(m); queueMicrotask(() => { if (this.room === room && !room.over) this.take(JSON.parse(copy)); }); }};
     if (solo) { if (first.t === "solo") room.startSolo(this.self, first); else room.handle(this.self, first); return; }
+    const say = () => this.relay.beacon({u: room.uid, e: room.epoch, id: me, held: this.relay.held});
     this.relay = Relay.host({
+      // Away long enough for somebody else to have taken over? Listen before answering.
+      onUp: away => { if (away > 10000 && away < 1e11 || unsure) this.relay.hold(1500); unsure = false; setTimeout(say); },
+      onBeacon: m => {
+        if (m.id === me || this.room !== room) return;
+        const same = m.u === room.uid;
+        const lose = same ? m.e > room.epoch || m.e === room.epoch && m.id > me : this.relay.held || !m.held && m.id > me;
+        if (lose) this.giveWay(same); else say();
+      },
       prefix: line.topic, code: () => "r", line,
       connect: o => {
         const c = {push: o.send};
@@ -115,6 +150,14 @@ class OnlineSocket {
       },
     });
     if (!saved) this.claim(room.code);
+    clearInterval(this.beat);
+    this.beat = setInterval(() => {
+      if (this.room !== room) return;
+      say();
+      if (Date.now() - room.active < OnlineSocket.IDLE || !this.relay.up || this.relay.held) return;
+      for (const c of room.clients.keys()) if (c !== this.self) c.push({t: "gone", why: "idle"});
+      room.over = true; this.forget(); this.give({t: "gone", why: "idle"}); setTimeout(() => { if (this.room === room) this.drop(); }, 300);
+    }, 10000);
     room.handle(this.self, first);
     setTimeout(() => { if (this.room === room && !this.relay.up) this.give({t: "err", m: "No relay answers. Others cannot join from here yet."}); }, 8000);
   }
@@ -125,13 +168,21 @@ class OnlineSocket {
     if (this.turn !== turn || this.readyState !== 1) return;
     const l = this.link = Relay.guest({
       prefix: line.topic, code: "r", line, first,
-      deliver: m => { clearTimeout(this.timer); if (this.link === l) this.take(m); },
+      deliver: m => { if (m.t === "you" || m.t === "err" || m.t === "gone") clearInterval(this.again); clearTimeout(this.timer); clearTimeout(this.heir); if (this.link === l) this.take(m); },
       closed: () => { if (this.link === l) { this.link = null; this.close(); } },
       onNoRelay: () => this.give({t: "err", m: "No relay answers on this network. Try another one."}),
     });
+    clearInterval(this.again);                 // no seat yet? ask again, the relay may have lost it
+    this.again = setInterval(() => { if (this.link === l) l.send(first); }, 3000);
     // Somebody who already has a seat keeps trying for as long as it takes: the
     // host's phone may be asleep. Everybody else hears soon that nobody answers.
-    const keep = first.t === "resume" && !first.soft;
+    const keep = first.t === "resume" && !first.soft, get = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+    if (keep && Date.now() - (get("sy-seen") || Infinity) > OnlineSocket.IDLE) { this.drop(); this.forget(); return this.give({t: "gone", why: "idle"}); }
+    // Next in line, and nobody answers although the relay does: the host is gone.
+    const copy = keep && get("sy-backup");
+    if (copy && Line.same(copy.code) === Line.same(first.code)) this.heir = setTimeout(() => {
+      if (this.link === l && l.up) { this.token = first.token; this.takeOver(copy); }
+    }, 5000);
     this.timer = setTimeout(() => {
       if (this.link !== l) return;
       if (keep) return this.close();
@@ -141,17 +192,26 @@ class OnlineSocket {
 
   // ---- to the page
   take(m) {
-    if (m.t === "you") this.me = m.id;
+    if (m.t === "backup") { try { localStorage.setItem("sy-backup", JSON.stringify(m.table)); } catch {} return; }
+    if (m.t === "lead") return this.takeOver(m.table);
+    if (m.t === "gone") { this.forget(); if (this.link) this.drop(); }
+    if (m.t === "you") { this.me = m.id; this.token = m.token; }
     else if (m.t === "err") this.fresh = true;
-    else if (m.t === "pong") { if (this.v && m.v !== this.v) this.pass({t: "sync"}); }
+    else if (m.t === "pong") {
+      try { if (localStorage.getItem("sy-seen")) localStorage.setItem("sy-seen", Date.now()); } catch {}
+      if (this.v && m.v !== this.v) this.pass({t: "sync"}); }
     else if (m.t === "s") {
-      clearTimeout(this.wait); this.v = m.v;
+      this.v = m.v;
+      try { localStorage.setItem("sy-seen", Date.now()); if (m.seats.find(q => q[0] === m.host) && this.link && !this.next(m)) localStorage.removeItem("sy-backup"); } catch {}
       if (m.sync) this.fresh = true;           // the full truth, asked for after our last move
       this.g = m.g;
-      if (m.g && this.me && m.g.xseat === this.me && m.g.turn !== "over" && !this.fill(m.g)) return;
+      if (m.g && this.me && m.g.xseat === this.me && m.g.turn !== "over" && !this.fill(m.g)) return;     // keep asking
+      clearInterval(this.wait);
     }
     this.give(m);
   }
+  /** Are we the next in line? Then our copy of the table counts. */
+  next(m) { const s = m.seats.find(q => !q[4] && q[3] && q[0] !== m.host); return !!s && s[0] === this.me; }
   /** The page is back in view: find out at once whether the connection still lives. */
   check() { if (this.relay && this.room) this.relay.check(); if (this.link) { this.link.check(); this.pass({t: "sync"}); } }
   /** Add what only Mr. X knows. False = an old state from before our last move. */
@@ -174,6 +234,9 @@ class OnlineSocket {
   }
   reveal(g, m) {
     const key = [g.id, g.round, g.turn, g.log.length, m.t].join();
-    if (this.sent !== key) { this.sent = key; queueMicrotask(() => this.pass(m)); }
+    if (this.sent === key && Date.now() - this.sentAt < 1200) return;
+    this.sent = key; this.sentAt = Date.now();
+    queueMicrotask(() => { this.pass(m); this.ask(); });         // the answer, or the lack of one, brings us back here
   }
 }
+OnlineSocket.IDLE = 3 * 3600e3;                // nobody did anything for this long: the lobby closes
