@@ -151,3 +151,15 @@ git clone https://github.com/ydv-amit-ydv/openprism.git
 cd openprism
 python3 start.py --new --new --new --newserveruserdata ~/openprism-data
 ```
+
+## scotland_yard
+
+The board game **Scotland Yard**, online for 2 to 6 players. A small Flask server keeps
+the secret of where Mr. X is, deals the tickets and checks every move; everyone plays in
+the browser and joins through a lobby.
+
+```bash
+cd public_codes/scotland_yard && bash start.sh
+```
+
+Details: [`scotland_yard/README.md`](scotland_yard/README.md).
