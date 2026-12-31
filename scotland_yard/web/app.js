@@ -25,7 +25,7 @@ function part(id, key, build) {
 
 let S = null, me = 0, sel = null, black = false, dbl = false, busy = false, lastTurn = "";
 
-const ONLINE = typeof OnlineSocket !== "undefined", CODE = ONLINE ? 24 : 4;
+const ONLINE = typeof Relay !== "undefined", CODE = ONLINE ? 24 : 4;
 const fromHash = () => { let t = location.hash.slice(1); try { t = decodeURIComponent(t); } catch {} return ONLINE ? t.slice(0, CODE) : t.slice(0, CODE).toUpperCase(); };
 const sameCode = (a, b) => ONLINE ? Line.same(a) === Line.same(b) : a === b;
 // ---- connection ----------------------------------------------------------
@@ -38,20 +38,23 @@ function remember(v) {
   store.set("seat", v && v.token ? j : null);
 }
 function connect() {
-  ws = ONLINE ? new OnlineSocket() : new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  let old = null; try { old = JSON.parse(store.get("seat")); } catch {}
+  // Games against the computer run in this page, with or without a server.
+  const solo = pending || (session ? session.solo : old && old.solo && !fromHash());
+  ws = ONLINE || solo ? new OnlineSocket() : new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
   ws.onopen = () => {
     retry = 0; $("net").textContent = "Connected"; ping();
     const code = fromHash();
-    let old = null; try { old = JSON.parse(store.get("seat")); } catch {}
+    if (pending) { send(pending); pending = null; return; }
     if (session && !S) back();
     if (session) send(session.token ? {t: "resume", ...session} : {t: "watch", code: session.code});
-    else if (old && (!code || sameCode(old.code, code))) send({t: "resume", soft: 1, ...old});
+    else if (old && !!old.solo === !!solo && (!code || !old.solo && sameCode(old.code, code))) send({t: "resume", soft: 1, ...old});
   };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.t === "s") { S = m; busy = false; render(); stayAwake(); }
     else if (m.t === "you") {
-      me = m.id; remember({code: m.code, token: m.token}); history.replaceState(null, "", "#" + encodeURIComponent(m.code));
+      me = m.id; remember({code: m.code, token: m.token, solo: m.solo}); history.replaceState(null, "", m.solo ? location.pathname : "#" + encodeURIComponent(m.code));
     }
     else if (m.t === "err") { busy = false; toast(m.m); if (!S) { delete seen.card; render(); } }
     else if (m.t === "gone") {
@@ -67,7 +70,7 @@ function connect() {
 }
 function ping() { pinged = performance.now(); if (ws.readyState === 1) ws.send('{"t":"ping"}'); }
 setInterval(() => { if (!document.hidden) ping(); }, 15000);
-let joining = false, draft = "";
+let joining = false, draft = "", pending = null;
 /** Shown while a seat we already hold is being picked up again. */
 function back() {
   part("card", "back", () => [h("h1", {}, "Getting your seat back"), h("p", {}, ONLINE ? `Looking for the lobby \u201c${session.code}\u201d. This keeps trying until the host is there.` : `Reconnecting to game ${session.code}.`),
@@ -85,6 +88,11 @@ function quit() {
   joining = false; remember(null); S = null; me = 0; sel = null; busy = false;
   history.replaceState(null, "", location.pathname); document.title = "Scotland Yard";
   delete seen.card; render();
+}
+function leave() {
+  const solo = S && S.solo;
+  send({t: "leave"}); quit();
+  if (solo) { ws.onclose = null; ws.close(); connect(); }     // back from the computer to the server
 }
 let toastTimer;
 function toast(t) { const e = $("toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => e.classList.remove("on"), 2600); }
@@ -189,7 +197,7 @@ function render() {
   const list = [...targets].sort((a, b) => a[0] - b[0]);
   const host = S.host === me;
   part("act", [over, host, list, movable, sel, black, dbl, g.black, g.double, g.second, g.turn], () => {
-    if (over) return [host ? h("button", {className: "go", onclick: () => send({t: "again"})}, "Play again") : h("p", {}, "The host can start another game.")];
+    if (over) return [host ? h("div", {className: "chips"}, h("button", {className: "go", onclick: () => send({t: "again"})}, "Play again"), S.solo && h("button", {onclick: () => { leave(); setup(); }}, "Change setup")) : h("p", {}, "The host can start another game.")];
     if (!mine) return [];
     const out = [];
     if (g.turn === "x") {
@@ -221,10 +229,10 @@ function render() {
   part("team", [S.seats, g.pawns.map(p => [p[0], p[3], p[2]]), g.wallets, g.black, g.double, g.turn], () => {
     const tix = v => h("span", {className: "tix"}, ...v.map(([k, n]) => h("span", {className: (k === "2" ? "x two" : k) + (n ? "" : " zero"), title: k === "2" ? "Double moves" : KIND[k] + " tickets"}, k === "2" ? n + " double" : String(n))));
     const who = (c, name, t, cls) => h("div", {className: "who " + cls}, h("span", {className: "dot", style: "--c:" + c}), h("span", {className: "n"}, name), t);
-    const rows = [who("#f4f7f7", `Mr. X: ${xName}${myX() ? " (you)" : ""}`, tix([["x", g.black], ["2", g.double]]), x && x[3] ? "" : "off")];
+    const rows = [who("#f4f7f7", `Mr. X: ${xName}${myX() ? " (you)" : x && x[4] ? " (bot)" : ""}`, tix([["x", g.black], ["2", g.double]]), x && x[3] ? "" : "off")];
     for (const s of S.seats) {
       const ps = g.pawns.filter(p => p[0] === s[0]);
-      if (ps.length) rows.push(who(COLOURS[s[2]], s[1] + (s[0] === me ? " (you)" : s[3] ? "" : " (offline)"), tix(["t", "b", "u"].map((k, i) => [k, g.wallets[ps[0][2]][i]])), (s[3] ? "" : "off ") + (g.turn === "d" && ps.every(p => p[3]) ? "done" : "")));
+      if (ps.length) rows.push(who(COLOURS[s[2]], s[1] + (s[0] === me ? " (you)" : s[4] ? " (bot)" : s[3] ? "" : " (offline)"), tix(["t", "b", "u"].map((k, i) => [k, g.wallets[ps[0][2]][i]])), (s[3] ? "" : "off ") + (g.turn === "d" && ps.every(p => p[3]) ? "done" : "")));
     }
     const cops = g.pawns.filter(p => !p[0]);
     if (cops.length) rows.push(who("#cfd8dc", cops.length > 1 ? cops.length + " police" : "Police", h("small", {}, "no tickets needed"), g.turn === "d" && cops.every(p => p[3]) ? "done" : ""));
@@ -233,11 +241,11 @@ function render() {
 
   if (turn !== lastTurn && mine) Map2D.focus(g.turn === "x" ? g.x : g.pawns[sel][1]);
   if (!lastTurn && !mine) Map2D.focus(g.x || (g.pawns.find(p => p[0] === me) || g.pawns[0])[1]);
-  $("leave").textContent = ONLINE && host ? "End game for everyone" : "Leave game";
+  $("leave").textContent = ONLINE && host && !S.solo ? "End game for everyone" : "Leave game";
   if (over && lastTurn !== turn) { Map2D.fit(); $("panel").scrollTop = 0; }
   lastTurn = turn;
 }
-$("leave").onclick = () => { send({t: "leave"}); quit(); };
+$("leave").onclick = () => { leave(); };
 
 function swatches(current, taken, pick) {
   return h("div", {className: "sws", role: "group", "aria-label": "Colour"}, ...Object.keys(COLOURS).map(c =>
@@ -277,9 +285,37 @@ function home() {
       ONLINE ? h("div", {className: "row"}, h("button", {className: "grow" + (invited ? "" : " go"), onclick: () => join("create")}, "Create lobby"), h("button", {className: "grow" + (invited ? " go" : ""), onclick: () => join("join")}, "Enter"), h("button", {onclick: () => join("watch")}, "Watch")) :
       h("div", {className: "row"}, code, h("button", {className: invited ? "go" : "", onclick: () => join("join")}, "Join"), h("button", {onclick: () => join("watch")}, "Watch")),
       !ONLINE && h("div", {className: "row"}, create, h("label", {className: "check"}, pub, "List it for others")),
+      h("button", {onclick: () => { store.set("name", name.value.trim()); store.set("colour", colour); draft = code.value; setup(); }}, "Play against the computer"),
       list,
     ];
   });
+}
+
+const LEVELS = ["Easy", "Normal", "Hard"];
+/** Set up a game against the computer. */
+function setup() {
+  clearInterval(tablesTimer); delete seen.card;
+  let o = {role: "d", detectives: 3, level: "normal"};
+  try { o = {...o, ...JSON.parse(store.get("solo"))}; } catch {}
+  const name = h("input", {type: "text", maxLength: 16, value: store.get("name") || "", autocomplete: "nickname"});
+  const note = h("p", {}), say = () => {
+    note.textContent = o.role === "x" ? `You slip through London while ${o.detectives} detective${o.detectives > 1 ? "s hunt" : " hunts"} you.`
+      : (o.role === "d" ? "" : "Drawn when you start. As a detective: ") + (o.detectives === 1 ? "You move all four pieces against Mr. X." : `You play one detective${o.detectives < 4 ? " and move the police" : ""}. Bots play the ${o.detectives > 2 ? `other ${o.detectives - 1}` : "other one"} and Mr. X.`);
+  };
+  const choose = (label, key, list) => h("div", {role: "group", "aria-label": label}, h("h2", {}, label), h("div", {className: "seg"}, ...list.map(([v, t]) =>
+    h("button", {type: "button", "aria-pressed": o[key] === v, onclick: e => { o[key] = v; for (const b of e.currentTarget.parentNode.children) b.setAttribute("aria-pressed", b === e.currentTarget); say(); }}, t))));
+  const form = h("form", {}, h("h1", {}, "Play against the computer"), h("label", {}, "Your name", name),
+    choose("You play", "role", [["d", "Detective"], ["x", "Mr. X"], ["any", "Surprise me"]]),
+    choose("Detectives", "detectives", [1, 2, 3, 4, 5].map(n => [n, String(n)])),
+    choose("Difficulty", "level", LEVELS.map(l => [l.toLowerCase(), l])), note,
+    h("div", {className: "row"}, h("button", {className: "go"}, "Start"), h("button", {type: "button", onclick: () => { delete seen.card; render(); }}, "Back")));
+  form.onsubmit = e => {
+    e.preventDefault();
+    store.set("solo", JSON.stringify(o)); store.set("name", name.value.trim());
+    pending = {t: "solo", name: name.value.trim() || "You", colour: store.get("colour") || "red", ...o};
+    remember(null); ws.onclose = null; ws.close(); connect();
+  };
+  say(); $("card").replaceChildren(form);
 }
 
 function lobby() {
@@ -290,17 +326,19 @@ function lobby() {
     const rows = S.seats.map(s => {
       const isX = S.wantx === s[0], can = host || s[0] === me && (isX || !S.wantx);
       return h("div", {className: "who seat" + (s[3] ? "" : " off")}, h("span", {className: "dot", style: "--c:" + COLOURS[s[2]]}),
-        h("span", {className: "n"}, s[1] + (s[0] === me ? " (you)" : "") + (s[0] === S.host ? ", host" : "")),
+        h("span", {className: "n"}, s[1] + (s[0] === me ? " (you)" : "") + (s[0] === S.host ? ", host" : "") + (s[4] ? ` (bot, ${s[4]})` : "")),
+        host && s[4] && h("button", {"aria-label": "Remove " + s[1], onclick: () => send({t: "dropbot", id: s[0]})}, "Remove"),
         can ? h("button", {className: isX ? "isx" : "", "aria-pressed": isX, onclick: () => send({t: "wantx", id: isX ? 0 : s[0]})}, isX ? "Mr. X" : "Make Mr. X") : isX ? h("small", {}, "Mr. X") : null);
     });
     const link = location.origin + location.pathname + "#" + encodeURIComponent(S.code);
     return [
       h("div", {className: "row"}, h("div", {className: "grow"}, h("p", {}, ONLINE ? "Lobby" : "Game code"), h("div", {className: ONLINE ? "code named" : "code"}, S.code)), h("button", {onclick: () => copy(link)}, "Copy invite link")),
       h("div", {}, ...rows),
+      ONLINE && host && S.seats.length < 6 && h("div", {className: "row"}, h("p", {className: "grow"}, "Add a bot"), ...LEVELS.map(l => h("button", {onclick: () => send({t: "addbot", level: l.toLowerCase()})}, l))),
       mine && swatches(mine[2], S.seats.map(s => s[2]), c => send({t: "colour", c})),
       h("p", {}, `${S.wantx ? "" : "Mr. X is drawn at random. "}${det === 1 ? "The detective runs two pieces and shares 22 taxi, 16 bus and 8 underground tickets." : "Each detective gets 11 taxi, 8 bus and 4 underground tickets."}${police ? ` ${police} police ${police > 1 ? "pieces help" : "piece helps"} out.` : ""} Mr. X gets 5 black tickets and ${det === 5 ? 3 : 2} double moves.`),
       ONLINE && host && h("p", {}, "The game runs in this tab. Keep it open and in front until you finish."),
-      h("div", {className: "row"}, host ? h("button", {className: "go", disabled: online < 2, onclick: () => send({t: "start"})}, online < 2 ? "Waiting for players" : "Start the game") : h("p", {className: "grow"}, me ? "Waiting for the host to start." : "You are watching."), h("button", {onclick: () => { send({t: "leave"}); quit(); }}, "Leave")),
+      h("div", {className: "row"}, host ? h("button", {className: "go", disabled: online < 2, onclick: () => send({t: "start"})}, online < 2 ? "Waiting for players" : "Start the game") : h("p", {className: "grow"}, me ? "Waiting for the host to start." : "You are watching."), h("button", {onclick: () => { leave(); }}, "Leave")),
     ];
   });
 }

@@ -142,11 +142,12 @@ def test_online_version_matches_sources(tmp_path):
     """online/index.html is generated: run `python page.py` after changing web/."""
     from page import ONLINE, build_page
     assert ONLINE.read_text("utf-8") == build_page(online=True)
-    assert "OnlineSocket {" not in build_page()
+    assert "const Relay" not in build_page()
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
 def test_online_rules(tmp_path):
     f = tmp_path / "board.json"
     f.write_text(json.dumps(client_board()))
-    subprocess.run(["node", str(Path(__file__).parent / "table.test.js"), str(f)], check=True)
+    for test in ("table.test.js", "bots.test.js"):
+        subprocess.run(["node", str(Path(__file__).parent / test), str(f)], check=True)

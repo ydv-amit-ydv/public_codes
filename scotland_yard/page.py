@@ -17,7 +17,8 @@ ONLINE = HERE / "online" / "index.html"
 
 def build_page(online=False):
     html = (WEB / "index.html").read_text("utf-8")
-    extra = "\n".join(f"/*INCLUDE {f}*/" for f in ("line.js", "relay.js", "table.js", "online.js")) if online else ""
+    parts = (["line.js", "relay.js"] if online else []) + ["table.js", "bots.js", "online.js"]
+    extra = "\n".join(f"/*INCLUDE {f}*/" for f in parts)
     html = html.replace("/*ONLINE*/", extra)
     html = html.replace("/*BOARD*/", f"const BOARD={json.dumps(client_board(), separators=(',', ':'))};")
     if online:

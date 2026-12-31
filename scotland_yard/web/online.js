@@ -29,7 +29,7 @@ class OnlineSocket {
   drop() {
     this.turn = null;
     clearTimeout(this.timer);
-    if (this.room) { this.relay.close(); this.room = null; }
+    if (this.room) { this.bots.stop(); if (this.relay) this.relay.close(); this.room = this.relay = null; }
     if (this.free) { this.free(); this.free = null; }
     clearTimeout(this.wait);
     if (this.link) { const l = this.link; this.link = null; l.close(); }
@@ -38,9 +38,11 @@ class OnlineSocket {
   // ---- from the page
   send(text) {
     let m = JSON.parse(text);
+    if (m.t === "solo") return this.host({code: "Solo", seats: [], next: 1, wantx: 0, g: null, solo: true}, m);
     if (m.t === "create") return this.create(m);
     if (m.t === "join" || m.t === "watch" || m.t === "resume") {
-      let saved = null; try { saved = JSON.parse(localStorage.getItem("sy-table")); } catch {}
+      let saved = null; try { saved = JSON.parse(localStorage.getItem(m.solo ? "sy-solo" : "sy-table")); } catch {}
+      if (m.solo) return saved ? this.host(saved, m) : this.give({t: "gone"});
       if (m.t === "resume" && saved && Line.same(saved.code) === Line.same(m.code)) return this.reopen(saved, m);
       return void this.guest(m);
     }
@@ -48,7 +50,8 @@ class OnlineSocket {
     if (m.t === "leave" && this.room) {
       // The game lives in this tab, so it ends for everybody.
       for (const c of this.room.clients.keys()) if (c !== this.self) c.push({t: "gone"});
-      try { localStorage.removeItem("sy-table"); } catch {}
+      try { localStorage.removeItem(this.room.solo ? "sy-solo" : "sy-table"); } catch {}
+      if (this.room.solo) return void setTimeout(() => this.close());
       this.self = null; setTimeout(() => this.drop(), 300); return;
     }
     if (m.t === "mv" && this.g && this.g.xseat === this.me) {
@@ -93,11 +96,13 @@ class OnlineSocket {
   }
   async host(saved, first) {
     if (!saved) this.drop();
-    const line = await Line.to((saved || first).code);
+    const solo = saved && saved.solo, line = solo ? null : await Line.to((saved || first).code);
     if (this.readyState !== 1) return;
     const room = this.room = new Table.Room(saved || {code: String(first.code).trim().replace(/\s+/g, " ").slice(0, 24), seats: [], next: 1, wantx: 0, g: null});
-    room.onChange = r => { try { localStorage.setItem("sy-table", JSON.stringify(r.save())); } catch {} };
+    const bots = this.bots = new Bots.Driver(room);
+    room.onChange = r => { try { localStorage.setItem(r.solo ? "sy-solo" : "sy-table", JSON.stringify(r.save())); } catch {} bots.poke(); };
     this.self = {push: m => { const copy = JSON.stringify(m); queueMicrotask(() => this.take(JSON.parse(copy))); }};
+    if (solo) { if (first.t === "solo") room.startSolo(this.self, first); else room.handle(this.self, first); return; }
     this.relay = Relay.host({
       prefix: line.topic, code: () => "r", line,
       connect: o => {

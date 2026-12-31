@@ -100,7 +100,7 @@ const Table = (() => {
       this.clients = new Map();        // client -> seat id, 0 = watching
       this.onChange = () => {};
     }
-    save() { return {code: this.code, seats: this.seats, next: this.next, wantx: this.wantx, g: this.g}; }
+    save() { return {code: this.code, seats: this.seats, next: this.next, wantx: this.wantx, g: this.g, solo: this.solo, botx: this.botx}; }
     seat(id) { return this.seats.find(s => s.id === id); }
     clientOf(id) { for (const [c, s] of this.clients) if (s === id) return c; return null; }
     state() {
@@ -108,9 +108,10 @@ const Table = (() => {
       if (this.g) { const {busy, end, ...open} = this.g; g = open; }
       // Everybody gets the very same message: it holds no secrets.
       return JSON.parse(JSON.stringify({t: "s", v: this.v, code: this.code, host: 1, wantx: this.wantx, g,
-        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) ? 1 : 0])}));
+        seats: this.seats.map(s => [s.id, s.name, s.colour, this.clientOf(s.id) || s.bot ? 1 : 0, s.bot || ""]), solo: this.solo ? 1 : 0}));
     }
     broadcast() {
+      if (this.quiet) return;
       this.v++;
       const msg = this.state();
       for (const c of this.clients.keys()) c.push(msg);
@@ -120,7 +121,7 @@ const Table = (() => {
       const old = this.clientOf(seat.id);
       if (old && old !== c) { this.clients.delete(old); old.push({t: "bye"}); }
       this.clients.set(c, seat.id);
-      c.push({t: "you", id: seat.id, token: seat.token, code: this.code});
+      c.push({t: "you", id: seat.id, token: seat.token, code: this.code, solo: this.solo ? 1 : 0});
       this.broadcast();
     }
     gone(c, leaving) {
@@ -131,7 +132,7 @@ const Table = (() => {
       this.broadcast();
     }
     remove(id) { this.seats = this.seats.filter(s => s.id !== id); if (this.wantx === id) this.wantx = 0; }
-    dropAbsent() { for (const s of [...this.seats]) if (!this.clientOf(s.id)) this.remove(s.id); }
+    dropAbsent() { for (const s of [...this.seats]) if (!s.bot && !this.clientOf(s.id)) this.remove(s.id); }
     handle(c, m) {
       if (!m || typeof m !== "object") return;
       if (m.t === "ping") return c.push({t: "pong", v: this.v});
@@ -166,6 +167,25 @@ const Table = (() => {
       const s = {id: this.next++, name, token: word(16), colour: COLOURS.includes(m.colour) && !used.includes(m.colour) ? m.colour : COLOURS.find(q => !used.includes(q))};
       this.seats.push(s); this.attach(c, s);
     }
+    begin() {
+      const x = this.wantx || this.seats[rand(this.seats.length)].id;
+      this.g = newGame(x, this.seats.filter(q => q.id !== x).map(q => q.id));
+    }
+    /** One person against the computer: o = {name, colour, role: x|d|any, detectives, level}. */
+    startSolo(c, o) {
+      const n = Math.min(5, Math.max(1, o.detectives | 0)), x = o.role === "x" || o.role !== "d" && rand(2) === 0;
+      this.solo = {level: o.level}; this.quiet = true;
+      this.join(c, o);
+      for (let i = 0; i < n; i++) this.addBot(o.level);
+      this.wantx = x ? 1 : this.seats[1].id;
+      this.begin(); this.quiet = false; this.broadcast();
+    }
+    addBot(level) {
+      if (this.seats.length >= 6) no("That table is full.");
+      const names = this.seats.map(s => s.name), colours = this.seats.map(s => s.colour);
+      this.seats.push({id: this.next++, name: ["Ada", "Basil", "Cleo", "Dexter", "Edith"].find(n => !names.includes(n)) || "Bot " + this.next,
+        token: word(16), bot: ["easy", "hard"].includes(level) ? level : "normal", colour: COLOURS.find(q => !colours.includes(q))});
+    }
     act(s, m) {
       const g = this.g, host = s.id === 1;
       if (m.t === "mv") {
@@ -178,8 +198,14 @@ const Table = (() => {
       }
       if (m.t === "reveal" && g && s.id === g.xseat) { reveal(g, m); return true; }
       if (m.t === "stuck" && g && s.id === g.xseat && g.second) { detectivesTurn(g); return true; }
-      if (m.t === "again" && g && g.turn === "over") { this.g = null; this.wantx = 0; return true; }
+      if (m.t === "again" && g && g.turn === "over") {
+        this.g = null;
+        if (this.solo) this.begin(); else this.wantx = 0;
+        return true;
+      }
       if (g) return false;
+      if (m.t === "addbot" && host) { this.addBot(m.level); return true; }
+      if (m.t === "dropbot" && host && (this.seat(m.id) || {}).bot) { this.remove(m.id); return true; }
       if (m.t === "colour" && COLOURS.includes(m.c)) {
         if (this.seats.some(q => q !== s && q.colour === m.c)) no("Somebody already has that colour.");
         s.colour = m.c; return true;
@@ -192,11 +218,10 @@ const Table = (() => {
         if (!host) no("The host starts the game.");
         this.dropAbsent();
         if (this.seats.length < 2) no("You need at least two players.");
-        const x = this.wantx || this.seats[rand(this.seats.length)].id;
-        this.g = newGame(x, this.seats.filter(q => q.id !== x).map(q => q.id)); return true;
+        this.begin(); return true;
       }
       return false;
     }
   }
-  return {Room, START_X, SURFACE, rand, xCanMove};
+  return {Room, LINKS, START_X, SURFACE, rand, xCanMove};
 })();

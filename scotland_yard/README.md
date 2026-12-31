@@ -38,6 +38,17 @@ If somebody loses their connection the page reconnects and gives them their seat
 Meanwhile the other detectives can move that player's piece. Games live in memory, so
 stopping the server ends them.
 
+## Against the computer
+
+**Play against the computer** on the first page: choose detective or Mr. X, one to five
+detectives, and easy, normal or hard. It runs in your own browser, in both versions, and
+is still there after a reload. In the online version the host can also add bots to a lobby,
+so friends and bots play together.
+
+Detective bots see only what a person would: they work out where Mr. X can be from the
+travel log. Bots against bots with four detectives, Mr. X gets away in about 3 of 10 games
+on easy, 8 on normal and 6 on hard (`tests/bots.test.js`).
+
 ## Online version, no server needed
 
 `online/index.html` is the whole game in one file for any static https host. It is live at
@@ -67,7 +78,7 @@ Measured on a 4-core Linux machine, server and players on the same machine:
 
 | | |
 |---|---|
-| Page | one request, about 16 KB, map visible in under 50 ms |
+| Page | one request, about 28 KB, map visible in under 50 ms |
 | A move reaching every player | 0.2 to 0.3 ms median, under 1 ms for 99 % |
 | Load tested | 300 games with 1200 players at once, about 11 % of one core |
 
@@ -86,7 +97,7 @@ each other's tables.
 - `rooms.py`: lobby, seats, and who gets sent what
 - `server.py`: Flask and the WebSocket
 - `board.py`, `data/`: the 199 stations and their links
-- `web/`: the page (`line.js`, `relay.js`, `table.js`, `online.js` are for the online version only)
+- `web/`: the page (`bots.js`: the computer players; `line.js`, `relay.js`: the online version only)
 - `page.py`: folds `web/` into one file; writes `online/index.html`
 - `tests/`: `python -m pytest tests` (needs pytest) and the speed check
 
