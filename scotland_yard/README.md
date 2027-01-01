@@ -39,9 +39,9 @@ Meanwhile the other detectives can move that player's piece. A table closes when
 player has left, or after 3 hours in which nobody did anything. Games live in memory, so
 stopping the server ends them.
 
-On the map: point at (or tap) a station to see its lines, press the eye to light up every
+On your turn the map steps back and only the ways you can go light up. Point at (or tap) a station to see its lines, press the eye to light up every
 station where Mr. X can be going by the travel log, and use the note to switch the sounds
-off. With several people in a game, the faces send a quick reaction. When the game is over, "Replay the
+off. With several people in a game, the smiley opens a few quick reactions. When the game is over, "Replay the
 chase" runs through every move, and the slider jumps to any of them.
 
 ## Against the computer

@@ -157,6 +157,17 @@ const City = (() => {
     return cv;
   }
 
+  /** The board itself: only ground, parks, river and a few landmarks, so that lines and stations stand out. */
+  function board(k) {
+    const cv = document.createElement("canvas"); cv.width = (X1 - X0) * k; cv.height = (Y1 - Y0) * k;
+    const c = cv.getContext("2d"); c.setTransform(k, 0, 0, k, -X0 * k, -Y0 * k); c.lineCap = c.lineJoin = "round";
+    c.fillStyle = "#10173a"; c.fillRect(X0, Y0, X1 - X0, Y1 - Y0);
+    for (const [x, y, a, b] of PARKS) { c.fillStyle = "#14332f"; c.beginPath(); c.ellipse(x, y, a * .95, b * .95, 0, 0, 7); c.fill(); }
+    c.strokeStyle = "#1a3263"; c.lineWidth = 84; c.stroke(RIVER); c.strokeStyle = "#1d3b75"; c.lineWidth = 60; c.stroke(RIVER);
+    c.globalAlpha = .5; for (const [kind, x, y, , z] of LANDMARKS) { c.save(); c.translate(x, y); c.scale(z, z); SIGHTS[kind](c); c.restore(); }
+    return cv;
+  }
+
   // Landmarks: kind, x, y of the foot, room to keep free, size.
   const LANDMARKS = [["hall", 128, 398, 34, 1], ["palace", 345, 700, 46, 1.05], ["dome", 1045, 520, 36, 1.05], ["clock", 806, 862, 26, 1.05], ["wheel", 1012, 975, 38, 1.08], ["spire", 1222, 792, 26, 1.05], ["power", 990, 1180, 40, 1],
     ["tower", 1400, 566, 0, .8], ["tower", 1430, 570, 0, .8], ["tower", 1386, 626, 0, .8], ["tower", 1416, 630, 0, .8]];
@@ -230,5 +241,5 @@ const City = (() => {
     };
     step();
   }
-  return {build, X0, Y0, X1, Y1, FLOW};
+  return {build, board, X0, Y0, X1, Y1, FLOW};
 })();

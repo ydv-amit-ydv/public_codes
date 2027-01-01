@@ -24,7 +24,7 @@ const Map2D = (() => {
 
   let W = 0, H = 0, dpr = 1, s = 1, ox = 0, oy = 0, home = false;
   let dirtyBase = false, dirtyOver = false, raf = 0, last = 0, awake = 0, glide = null;
-  let city = null, cityAt = 0, hover = 0, suspects = null;
+  let city = null, quiet = null, cityAt = 0, hover = 0, suspects = null;
   let scene = {pieces: [], targets: [], ghost: 0, trail: null, sel: null};
   const anim = new Map();   // piece key -> its ride
   let fx = [];              // short effects: {type, t0, ms, ...}
@@ -55,34 +55,33 @@ const Map2D = (() => {
     const c = cb;
     c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = "#090d26"; c.fillRect(0, 0, base.width, base.height);
     c.setTransform(s * dpr, 0, 0, s * dpr, ox * dpr, oy * dpr); c.lineJoin = c.lineCap = "round";
-    const seen = city ? Math.min(1, (now - cityAt) / 700) : 0;
-    if (seen < 1) { c.strokeStyle = "#143a78"; c.lineWidth = 80; c.stroke(river); }
-    if (city) { c.globalAlpha = seen; c.drawImage(city, City.X0, City.Y0, City.X1 - City.X0, City.Y1 - City.Y0); c.globalAlpha = 1; }
-    if (home) { c.strokeStyle = "#ffc65c80"; c.lineWidth = 2; c.stroke(paths.t); return; }
-    const wide = Math.min(1, Math.max(0, (1.15 - s) / .5)), big = 1 + .28 * wide;      // seen from afar: calmer houses, larger stations
-    c.fillStyle = `rgba(8,11,34,${.16 + .26 * wide})`; c.fillRect(City.X0, City.Y0, City.X1 - City.X0, City.Y1 - City.Y0);
-    c.strokeStyle = "#37e0c22e"; c.lineWidth = 15; c.stroke(paths.b);
-    c.strokeStyle = "#071d2cb0"; c.lineWidth = 9.5; c.stroke(paths.b);
-    c.strokeStyle = "#27b9a4"; c.lineWidth = 6.4; c.stroke(paths.b);
-    c.strokeStyle = "#0a0d28"; c.lineWidth = 4.4; c.stroke(paths.t);
-    c.strokeStyle = "#ffc65c"; c.lineWidth = 2.3; c.stroke(paths.t);
-    c.strokeStyle = "#ff4d7e24"; c.lineWidth = 13; c.stroke(paths.u);
-    c.setLineDash([15, 9]); c.strokeStyle = "#1a0820b0"; c.lineWidth = 6.4; c.stroke(paths.u); c.strokeStyle = "#ff5f8c"; c.lineWidth = 3.6; c.stroke(paths.u);
-    c.setLineDash([1, 9]); c.strokeStyle = "#e4eeff"; c.lineWidth = 3.6; c.stroke(paths.w); c.setLineDash([]);
+    if (home) {
+      const seen = city ? Math.min(1, (now - cityAt) / 700) : 0;
+      if (seen < 1) { c.strokeStyle = "#143a78"; c.lineWidth = 80; c.stroke(river); }
+      if (city) { c.globalAlpha = seen; c.drawImage(city, City.X0, City.Y0, City.X1 - City.X0, City.Y1 - City.Y0); c.globalAlpha = 1; }
+      c.strokeStyle = "#ffc65c80"; c.lineWidth = 2; c.stroke(paths.t); return;
+    }
+    if (!quiet) quiet = City.board(1);
+    c.fillStyle = "#10173a"; c.fillRect(-4000, -4000, 9000, 9000);
+    c.drawImage(quiet, City.X0, City.Y0, City.X1 - City.X0, City.Y1 - City.Y0);
+    const big = 1 + .3 * Math.min(1, Math.max(0, (1.15 - s) / .5));      // larger stations when seen from afar
+    c.setLineDash([12, 10]); c.strokeStyle = "#c8406e"; c.lineWidth = 2.6; c.stroke(paths.u); c.setLineDash([]);
+    c.strokeStyle = "#1f8577"; c.lineWidth = 7.5; c.stroke(paths.b);
+    c.strokeStyle = "#10173a"; c.lineWidth = 3.8; c.stroke(paths.t);
+    c.strokeStyle = "#c9a566"; c.lineWidth = 1.9; c.stroke(paths.t);
+    c.setLineDash([1, 9]); c.strokeStyle = "#9db2dd"; c.lineWidth = 3; c.stroke(paths.w); c.setLineDash([]);
     // Stations: amber ring = taxi, outer green ring = bus, filled red = underground.
     const text = s * 11 > 5.2;
     c.textAlign = "center"; c.textBaseline = "middle"; c.font = `${12.5 * big}px SYHead,system-ui,sans-serif`;
     const x0 = -ox / s - 20, x1 = (W - ox) / s + 20, y0 = -oy / s - 20, y1 = (H - oy) / s + 20;
-    for (let n = 1; n <= N; n++) {
-      const [x, y] = P[n];
-      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
-      c.beginPath(); c.arc(x + 1, y + 2.5, (bus[n] ? 17.5 : 15) * big, 0, 7); c.fillStyle = "#03051890"; c.fill();
-      if (bus[n]) { c.beginPath(); c.arc(x, y, 16 * big, 0, 7); c.fillStyle = "#1fa892"; c.fill(); }
-      c.beginPath(); c.arc(x, y, 13 * big, 0, 7); c.fillStyle = rail[n] ? "#e0305f" : "#111742"; c.fill();
-      c.lineWidth = 2.2; c.strokeStyle = C.t; c.stroke();
-      c.beginPath(); c.arc(x, y, 10.6 * big, 3.5, 5.6); c.lineWidth = 1; c.strokeStyle = "#ffffff50"; c.stroke();
-      if (text) { c.fillStyle = "#fff"; c.fillText(n, x, y + .8); }
-    }
+    for (let n = 1; n <= N; n++) { const [x, y] = P[n]; if (x > x0 && x < x1 && y > y0 && y < y1) station(c, n, big, text); }
+  }
+  function station(c, n, big, text, lit) {
+    const [x, y] = P[n], r = (bus[n] || rail[n] ? 14 : 12.5) * big;
+    c.beginPath(); c.arc(x, y, r + 2.4 * big, 0, 7); c.fillStyle = "#10173a"; c.fill();
+    c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = lit ? "#fff" : rail[n] ? "#c22f5d" : "#1a2250"; c.fill();
+    c.lineWidth = (bus[n] ? 3 : 1.8) * big; c.strokeStyle = bus[n] ? "#2fbfa8" : "#c9a566"; c.stroke();
+    if (text) { c.fillStyle = lit ? "#10173a" : "#fff"; c.fillText(n, x, y + .8); }
   }
 
   // ---- life in the streets ----
@@ -143,7 +142,7 @@ const Map2D = (() => {
 
   // ---- everything that moves or changes ----
   const ease = f => f < .5 ? 4 * f * f * f : 1 - (2 - 2 * f) ** 3 / 2;
-  const big = () => Math.max(1, .56 / s);              // pieces keep a readable size when zoomed far out
+  const pieceScale = () => Math.max(1, .74 / s);              // pieces keep a readable size when zoomed far out
   function route(c, w, col, wide, z, now) {
     c.lineJoin = c.lineCap = "round"; const go = () => { c.beginPath(); w.pts.forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); c.stroke(); };
     c.strokeStyle = col + "55"; c.lineWidth = wide * 2.6 * z; go(); c.strokeStyle = col; c.lineWidth = wide * z; go();
@@ -170,11 +169,10 @@ const Map2D = (() => {
   }
 
   function paintOver(now, dt, ambient) {
-    const c = co, z = big(), beat = calm || !ambient ? .5 : (1 + Math.sin(now / 300)) / 2;
+    const c = co, z = pieceScale(), beat = calm || !ambient ? .5 : (1 + Math.sin(now / 300)) / 2;
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, over.width, over.height);
     c.setTransform(s * dpr, 0, 0, s * dpr, ox * dpr, oy * dpr); c.lineCap = "round";
-    if (city && s > .3) streets(c, now, dt, ambient);
-    if (home) return;
+    if (home) { if (city) streets(c, now, dt, ambient); return; }
     fx = fx.filter(f => now - f.t0 < f.ms);
     // Searchlight: the city goes dark around the place where Mr. X shows up
     const spot = fx.find(f => f.type === "spot");
@@ -185,6 +183,16 @@ const Map2D = (() => {
       c.globalCompositeOperation = "destination-out"; const g = c.createRadialGradient(tx, ty, R * .55, tx, ty, R * 1.25); g.addColorStop(0, "#000"); g.addColorStop(.75, "#000"); g.addColorStop(1, "#0000"); c.fillStyle = g; c.fillRect(tx - R * 2, ty - R * 2, R * 4, R * 4);
       c.globalCompositeOperation = "lighter"; for (const sx of [vx + vw * .06, vx + vw * .94]) { const b = c.createLinearGradient(sx, foot, tx, ty); b.addColorStop(0, `rgba(190,215,255,${.05 * a})`); b.addColorStop(1, `rgba(255,240,200,${.24 * a})`); c.fillStyle = b; const n = Math.atan2(ty - foot, tx - sx) + 1.57, q = R * .95; c.beginPath(); c.moveTo(sx, foot); c.lineTo(tx + Math.cos(n) * q, ty + Math.sin(n) * q); c.lineTo(tx - Math.cos(n) * q, ty - Math.sin(n) * q); c.fill(); }
       const gl = c.createRadialGradient(tx, ty, 0, tx, ty, R * 1.1); gl.addColorStop(0, `rgba(255,240,200,${.4 * a})`); gl.addColorStop(.86, `rgba(255,240,200,${.3 * a})`); gl.addColorStop(1, "rgba(255,240,200,0)"); c.fillStyle = gl; c.fillRect(tx - R * 2, ty - R * 2, R * 4, R * 4); c.globalCompositeOperation = "source-over";
+    }
+    const big = 1 + .3 * Math.min(1, Math.max(0, (1.15 - s) / .5)), pen = () => { c.font = `${12.5 * big}px SYHead,system-ui,sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; };
+    // While it is your turn everything you cannot use steps back
+    if (scene.from && scene.targets.length && !spot && !anim.has(scene.sel)) {
+      c.fillStyle = "#0c123088"; c.fillRect(-ox / s, -oy / s, W / s, H / s);
+      pen();
+      for (const k of "ubt") { c.strokeStyle = C[k]; c.lineWidth = (k === "b" ? 7 : 3.6) * Math.min(1.3, z); for (const [n, kinds] of scene.targets) if (kinds.includes(k) || kinds.includes("x") && LINKS[scene.from][k].includes(n)) { const w = way(scene.from, n, k); c.beginPath(); w.pts.forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); c.stroke(); } }
+      for (const n of suspects || []) station(c, n, big, true);
+      for (const p of scene.pieces) station(c, p.at, big, true);
+      for (const [n] of scene.targets) station(c, n, big, true, true);
     }
     if (suspects) for (const n of suspects) {
       const [x, y] = P[n]; halo(c, x, y, 16.5 * Math.min(1.25, z), 40 * z, "#b46cff", "ff");
@@ -197,7 +205,7 @@ const Map2D = (() => {
     const target = scene.targets.find(t => t[0] === hover);
     if (hover && !target) for (const k of "wubt") for (const n of LINKS[hover][k]) route(c, way(hover, n, k), C[k], k === "b" ? 6 : 4, 1, now);
     if (target && scene.from) { const k = target[1][0]; route(c, way(scene.from, hover, k), k === "x" ? "#c9b6ff" : C[k], 6, z, now); }
-    if (hover) { c.strokeStyle = "#fff"; c.lineWidth = 2.500 * z; c.beginPath(); c.arc(...P[hover], 20 * z, 0, 7); c.stroke(); }
+    if (hover) { pen(); station(c, hover, big, true, !!target); if (target) station(c, scene.from, big, true); c.strokeStyle = "#fff"; c.lineWidth = 2.500 * z; c.beginPath(); c.arc(...P[hover], 20 * z, 0, 7); c.stroke(); }
 
     if (scene.ghost) {
       const [x, y] = P[scene.ghost];
@@ -216,16 +224,19 @@ const Map2D = (() => {
     }).sort((a, b) => a[2] - b[2]);
     for (const f of fx) if (f.type === "ring") { const q = (now - f.t0) / f.ms; c.globalAlpha = 1 - q; c.strokeStyle = f.colour; c.lineWidth = 5 * z * (1 - q) + 1; c.beginPath(); c.arc(...P[f.at], (16 + 40 * q) * z, 0, 7); c.stroke(); c.globalAlpha = 1; }
       else if (f.type === "siren") for (const [k, col] of [[0, "#ff3b5c"], [1, "#3b8bff"]]) { const q = ((now - f.t0) / 520 + k / 2) % 1, a = Math.min(1, (f.ms - now + f.t0) / 500); c.globalAlpha = (1 - q) * a; const g = c.createRadialGradient(...P[f.at], 0, ...P[f.at], (30 + 120 * q) * z); g.addColorStop(0, col + "00"); g.addColorStop(.7, col + "70"); g.addColorStop(1, col + "00"); c.fillStyle = g; c.beginPath(); c.arc(...P[f.at], (30 + 120 * q) * z, 0, 7); c.fill(); c.globalAlpha = 1; }
-    for (const [n, kinds] of scene.targets) {
-      const [x, y] = P[n], step = TAU / kinds.length, on = n === hover, r = (on ? 24 : 20.500 + 2 * beat) * z;
-      halo(c, x, y, r * .9, r * 2.1, kinds[0] === "x" ? "#c9b6ff" : C[kinds[0]], "a0");
-      c.lineCap = "butt"; c.lineWidth = 7.500 * z; c.strokeStyle = "#0a0d28"; c.beginPath(); c.arc(x, y, r, 0, 7); c.stroke(); c.lineWidth = (on ? 6 : 4.800) * z;
-      kinds.forEach((k, i) => { c.beginPath(); c.strokeStyle = C[k]; c.arc(x, y, r, i * step - 1.57, (i + 1) * step - 1.57); c.stroke(); }); c.lineCap = "round";
-    }
     for (const [p, x, y, up, a] of list) {
       if (a && a.car) vehicle(c, a.car[0], a.car[1], a.car[2], a.car[3], z);
       if (p.key === scene.sel && !a) halo(c, x, y, 17 * z, 36 * z, "#ffffff", "b0");
       pin(c, p, x, y, z, up, p.faded && !a ? .55 : 1);
+    }
+    // Above the pieces, so that nobody stands in front of a station you can go to
+    pen();
+    for (const [n, kinds] of scene.targets) {
+      const [x, y] = P[n], step = TAU / kinds.length, on = n === hover, r = (on ? 24 : 20.500 + 2 * beat) * z;
+      halo(c, x, y, r * .9, r * 2.1, kinds[0] === "x" ? "#c9b6ff" : C[kinds[0]], "a0");
+      if (!spot) station(c, n, big, true, true);
+      c.lineCap = "butt"; c.lineWidth = 7.500 * z; c.strokeStyle = "#0a0d28"; c.beginPath(); c.arc(x, y, r, 0, 7); c.stroke(); c.lineWidth = (on ? 6 : 4.800) * z;
+      kinds.forEach((k, i) => { c.beginPath(); c.strokeStyle = C[k]; c.arc(x, y, r, i * step - 1.57, (i + 1) * step - 1.57); c.stroke(); }); c.lineCap = "round";
     }
     for (const f of fx) {
       const q = (now - f.t0) / f.ms;
@@ -285,7 +296,7 @@ const Map2D = (() => {
   }
   /** The piece under a point: its portrait stands above the station. */
   function hitPiece(x, y, keys) {
-    const z = big() * s;
+    const z = pieceScale() * s;
     for (const p of scene.pieces) if (keys.includes(p.key) && Math.hypot(P[p.at][0] * s + ox - x, P[p.at][1] * s + oy - 25 * z - y) < Math.max(24, 21 * z)) return p.key;
     return null;
   }

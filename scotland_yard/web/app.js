@@ -166,7 +166,7 @@ Map2D.onTap = (x, y, type) => {
 };
 Map2D.onMove = (x, y) => S && S.g && (Map2D.hit(x, y, targets.keys(), 30) || Map2D.hitPiece(x, y, movable) != null);
 let tipTimer;
-Map2D.onHover = n => { if ($("pick").hidden) tip(n); };
+Map2D.onHover = n => { if ($("pick").hidden) tip(targets.has(n) ? 0 : n); };      // a reachable station already shows its way
 /** What a station offers: where each line goes from here. */
 function tip(n) {
   const e = $("tip"); e.hidden = !n || !S || !S.g; if (e.hidden) return;
@@ -338,7 +338,9 @@ function news() {
   }
 }
 const SAYS = ["\u{1F440}", "\u{1F602}", "\u{1F914}", "\u{1F631}", "\u{1F525}", "\u{1F44B}"];
-$("says").append(...SAYS.map((t, i) => h("button", {"aria-label": "React with " + t, onclick: () => send({t: "say", e: i})}, t)));
+const sayMenu = on => { $("says").classList.toggle("open", on); $("says").firstChild.setAttribute("aria-expanded", on); };
+$("says").append(h("button", {"aria-label": "Send a reaction", "aria-expanded": "false", onclick: () => sayMenu(!$("says").classList.contains("open"))}, "\u{1F642}"),
+  ...SAYS.map((t, i) => h("button", {"aria-label": "React with " + t, onclick: () => { send({t: "say", e: i}); sayMenu(false); }}, t)));
 function heard(id, e) {
   if (!S || !S.g || !SAYS[e]) return;
   Sound.play("say"); const i = S.g.pawns.findIndex(p => p[0] === id), row = document.querySelector(`.who[data-id="${id}"]`);

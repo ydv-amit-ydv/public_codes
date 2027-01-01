@@ -26,11 +26,11 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 #clue{margin-top:8px}#clue .ico{width:24px;height:24px}
 #zoom #clue[aria-pressed=true]{background:#b46cff;border-color:#d9b3ff;color:#fff}
 #zoom #snd[aria-pressed=false]{color:var(--dim)}
-#legend{position:absolute;left:14px;bottom:14px;display:flex;gap:14px;font-size:13px;color:#dbe1ff;pointer-events:none;background:#0b1026d9;padding:6px 13px;border-radius:99px}
+#legend{opacity:.85;position:absolute;left:14px;bottom:14px;display:flex;gap:14px;font-size:13px;color:#dbe1ff;pointer-events:none;background:#0b1026d9;padding:6px 13px;border-radius:99px}
 .k::before{content:"";display:inline-block;width:18px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--c)}
 .t{--c:var(--t)}.b{--c:var(--b)}.u{--c:var(--u)}.w{--c:var(--w)}.x{--c:#fff}
 #says{position:absolute;right:12px;bottom:12px;display:flex;gap:2px;background:#131a3de8;border:1px solid var(--line);border-radius:99px;padding:3px}
-#says button{border:0;background:none;padding:0;width:40px;min-height:40px;font-size:21px;border-radius:50%}#says button:hover{background:#ffffff1c;transform:scale(1.18)}
+#says:not(.open) button+button{display:none}#says button{border:0;background:none;padding:0;width:40px;min-height:40px;font-size:21px;border-radius:50%}#says button:hover{background:#ffffff1c;transform:scale(1.18)}
 #pick{position:absolute;display:flex;gap:6px;padding:7px;background:#131a3d;border:1px solid #5a68b8;border-radius:14px;transform:translate(-50%,-150%);box-shadow:0 14px 34px #000a;cursor:default;z-index:3;animation:pop .16s}
 @keyframes pop{from{opacity:0;scale:.8}}
 #tip{position:absolute;transform:translate(-50%,-100%);display:flex;align-items:center;gap:11px;background:#fff;color:#171c45;border-radius:12px;padding:7px 13px 7px 9px;pointer-events:none;box-shadow:0 10px 28px #0009;z-index:2;white-space:nowrap}
